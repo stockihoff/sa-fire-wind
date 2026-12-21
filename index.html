@@ -122,6 +122,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--fire)}
 
 <style>
 .leaflet-container{font:inherit}
+.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.92) saturate(.55)}
 .leaflet-popup-content{margin:12px 14px;font-size:13px;line-height:1.45}
 .leaflet-popup-content h3{font-size:15px;margin-bottom:6px}
 .leaflet-popup-content dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0}
@@ -168,9 +169,14 @@ async function getText(url, direct){
   return r.text();
 }
 const getJSON = async (url, direct) => JSON.parse(await getText(url, direct));
+// Bright colours read best on dark and satellite maps; deep colours read best on the light street map.
+const PALETTES = {
+  bright: [[0,[127,211,255]],[10,[79,209,139]],[20,[230,221,59]],[30,[255,159,28]],[45,[255,59,48]],[60,[212,61,255]]],
+  deep: [[0,[29,78,216]],[10,[4,120,87]],[20,[161,98,7]],[30,[194,65,12]],[45,[185,28,28]],[60,[107,33,168]]]
+};
+let stops = PALETTES.bright;
 function speedColor(s){
-  const stops = [[0,[127,211,255]],[10,[79,209,139]],[20,[230,221,59]],[30,[255,159,28]],[45,[255,59,48]],[60,[212,61,255]]];
-  if(s >= 60) return 'rgb(212,61,255)';
+  if(s >= 60) return `rgb(${stops[stops.length - 1][1].join(',')})`;
   for(let i=1;i<stops.length;i++){
     if(s <= stops[i][0]){
       const [a, ca] = stops[i-1], [b, cb] = stops[i], t = (s-a)/(b-a);
@@ -185,15 +191,19 @@ const map = L.map('map', {zoomControl:false, attributionControl:true, worldCopyJ
 const DATA_ATTR = ' · Incidents © SA CFS · Wind <a href="https://open-meteo.com">Open-Meteo</a>';
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
 const BASES = {
-  streets: {name:'Streets', url:'https://tile.openstreetmap.org/{z}/{x}/{y}.png', opt:{maxZoom:19, attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}},
-  dark: {name:'Dark', url: ESRI + 'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', opt:{maxZoom:18, maxNativeZoom:16, attribution:'Tiles © Esri'}},
-  satellite: {name:'Satellite', url: ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', opt:{maxZoom:18, attribution:'Imagery © Esri, Maxar, Earthstar Geographics'}}
+  streets: {name:'Streets', palette:'deep', url:'https://tile.openstreetmap.org/{z}/{x}/{y}.png', opt:{maxZoom:19, attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}},
+  // Dark = the same OpenStreetMap tiles, colour-inverted, so suburb names and streets stay visible.
+  dark: {name:'Dark', palette:'bright', url:'https://tile.openstreetmap.org/{z}/{x}/{y}.png', opt:{maxZoom:19, className:'dark-tiles', attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}},
+  satellite: {name:'Satellite', palette:'bright', url: ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', opt:{maxZoom:18, attribution:'Imagery © Esri, Maxar, Earthstar Geographics'}}
 };
 let baseLayer = null;
 function setBase(key){
   const b = BASES[key] || BASES.streets;
   if(baseLayer) baseLayer.remove();
   baseLayer = L.tileLayer(b.url, Object.assign({}, b.opt, {attribution: b.opt.attribution + DATA_ATTR})).addTo(map);
+  stops = PALETTES[b.palette];
+  const ramp = document.querySelector('.ramp');
+  if(ramp) ramp.style.background = `linear-gradient(90deg,${stops.map(([v, c]) => `rgb(${c.join(',')}) ${Math.round(v / 60 * 100)}%`).join(',')})`;
 }
 setBase(prefs.base);
 map.createPane('warn').style.zIndex = 420;
@@ -544,7 +554,7 @@ $('sheetBody').addEventListener('change', e => {
 });
 $('sheetBody').addEventListener('click', e => {
   const bs = e.target.closest('[data-base]');
-  if(bs){ prefs.base = bs.dataset.base; savePrefs(); setBase(prefs.base); renderSheet(); }
+  if(bs){ prefs.base = bs.dataset.base; savePrefs(); setBase(prefs.base); startAnim(); renderSheet(); }
   const ws = e.target.closest('[data-ws]'), inc = e.target.closest('[data-inc]'), wn = e.target.closest('[data-warn]');
   if(ws){ prefs.windStyle = ws.dataset.ws; savePrefs(); renderSheet(); startAnim(); }
   if(inc){ const i = incidents[+inc.dataset.inc]; closeSheet(); map.setView([i.lat, i.lon], Math.max(map.getZoom(), 10)); setTimeout(() => fireLayer.eachLayer(m => { const p = m.getLatLng(); if(p.lat === i.lat && p.lng === i.lon) m.openPopup(); }), 450); }
