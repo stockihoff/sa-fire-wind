@@ -328,43 +328,63 @@ function sizeCanvas(){
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
 }
+// Wind: one coarse grid over all of SA (81 points, cached for an hour) plus a fine 5x5 grid when zoomed in.
+// Open-Meteo's free tier counts every grid point as a request, so fetches are kept rare.
+const SA_BOX = {w:128.5, e:141.5, n:-25.5, s:-38.5, nx:9, ny:9};
+let local = null, backoffUntil = 0, lastLocalFetch = 0;
+function gridUrl(box){
+  const lats = [], lons = [];
+  for(let j = 0; j < box.ny; j++) for(let i = 0; i < box.nx; i++){ lats.push((box.n - (box.n - box.s) * j / (box.ny - 1)).toFixed(2)); lons.push((box.w + (box.e - box.w) * i / (box.nx - 1)).toFixed(2)); }
+  return `${SRC.meteo}?latitude=${lats.join(',')}&longitude=${lons.join(',')}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&forecast_hours=36&timezone=${encodeURIComponent(TZ)}&wind_speed_unit=kmh`;
+}
+async function fetchGrid(box){
+  let d = await getJSON(gridUrl(box), true); if(!Array.isArray(d)) d = [d];
+  return Object.assign({}, box, {at: Date.now(), t0: new Date(d[0].hourly.time[0] + ':00' + offsetFor(d[0])).getTime(), len: d[0].hourly.time.length,
+    spd: d.map(p => p.hourly.wind_speed_10m), dir: d.map(p => p.hourly.wind_direction_10m)});
+}
+const refTime = () => grid ? grid.t0 + Math.max(0, Math.floor((Date.now() - grid.t0) / 3600e3)) * 3600e3 : Date.now();
+const idx = g => Math.max(0, Math.min(g.len - 1, Math.round((refTime() + hour * 3600e3 - g.t0) / 3600e3)));
 async function loadWind(force){
   if(!prefs.wind) return;
-  const b = map.getBounds().pad(0.5), z = map.getZoom();
-  if(!force && grid && grid.bounds.contains(map.getBounds()) && Math.abs(grid.zoom - z) < 2 && Date.now() - grid.at < 45*60e3) return buildField();
-  const W = map.getSize().x, H = map.getSize().y;
-  const nx = Math.max(6, Math.min(11, Math.round(10 * Math.sqrt(W / H)))), ny = Math.max(6, Math.min(12, Math.round(10 * Math.sqrt(H / W))));
-  const s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
-  const lats = [], lons = [];
-  for(let j = 0; j < ny; j++) for(let i = 0; i < nx; i++){ lats.push((n - (n - s) * j / (ny - 1)).toFixed(2)); lons.push((w + (e - w) * i / (nx - 1)).toFixed(2)); }
-  const url = `${SRC.meteo}?latitude=${lats.join(',')}&longitude=${lons.join(',')}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&forecast_hours=25&timezone=${encodeURIComponent(TZ)}&wind_speed_unit=kmh`;
-  $('windStat').textContent = '· loading';
+  if(Date.now() < backoffUntil) return buildField();
   try{
-    let d = await getJSON(url, true); if(!Array.isArray(d)) d = [d];
-    grid = {nx, ny, s, n, w, e, zoom:z, at:Date.now(), bounds:L.latLngBounds([s, w], [n, e]),
-      times: d[0].hourly.time.map(t => new Date(t + ':00' + offsetFor(d[0]))),
-      spd: d.map(p => p.hourly.wind_speed_10m), dir: d.map(p => p.hourly.wind_direction_10m), gust: d.map(p => p.hourly.wind_gusts_10m)};
-    $('hour').max = grid.times.length - 1;
+    if(!grid){ const c = store.get('windBase', null); if(c && Date.now() - c.at < 60*60e3) grid = c; }
+    if(!grid || force && Date.now() - grid.at > 30*60e3 || Date.now() - grid.at > 60*60e3){
+      $('windStat').textContent = '· loading';
+      grid = await fetchGrid(SA_BOX); store.set('windBase', grid);
+    }
+    const z = map.getZoom();
+    if(z >= 9){
+      const vb = map.getBounds();
+      if((!local || !L.latLngBounds([local.s, local.w], [local.n, local.e]).contains(vb) || Date.now() - local.at > 60*60e3) && Date.now() - lastLocalFetch > 15e3){
+        lastLocalFetch = Date.now();
+        const b = vb.pad(0.6);
+        local = await fetchGrid({w:b.getWest(), e:b.getEast(), n:b.getNorth(), s:b.getSouth(), nx:5, ny:5});
+      }
+    }
     delete errors.wind;
   }catch(err){
-    clearTimeout(windRetry); windRetry = setTimeout(() => loadWind(true), 120e3);
-    if(grid){ $('windStat').textContent = '· showing earlier data'; buildField(); return; }
-    errors.wind = 'Could not load wind data (' + err.message + '). Retrying in 2 minutes.'; $('windStat').textContent = '· unavailable'; status(); return;
+    if(/429/.test(err.message)) backoffUntil = Date.now() + 10*60e3;
+    clearTimeout(windRetry); windRetry = setTimeout(() => loadWind(true), /429/.test(err.message) ? 10*60e3 + 1e3 : 120e3);
+    if(!grid){ errors.wind = 'Could not load wind data (' + err.message + '). Retrying shortly.'; $('windStat').textContent = '· unavailable'; status(); return; }
   }
+  const left = grid.len - 1 - Math.round((refTime() - grid.t0) / 3600e3);
+  $('hour').max = Math.max(1, Math.min(24, left)); if(hour > +$('hour').max){ hour = +$('hour').max; $('hour').value = hour; }
   setHourLabel(); buildField(); status();
 }
 function offsetFor(p){ const s = p.utc_offset_seconds || 0, a = Math.abs(s); return (s < 0 ? '-' : '+') + String(Math.floor(a/3600)).padStart(2,'0') + ':' + String(Math.floor(a%3600/60)).padStart(2,'0'); }
-function sample(lat, lon){
-  const g = grid, fx = (lon - g.w) / (g.e - g.w) * (g.nx - 1), fy = (g.n - lat) / (g.n - g.s) * (g.ny - 1);
+function sampleGrid(g, lat, lon){
+  const fx = (lon - g.w) / (g.e - g.w) * (g.nx - 1), fy = (g.n - lat) / (g.n - g.s) * (g.ny - 1);
   if(fx < 0 || fy < 0 || fx > g.nx - 1 || fy > g.ny - 1) return null;
-  const i = Math.min(Math.floor(fx), g.nx - 2), j = Math.min(Math.floor(fy), g.ny - 2), tx = fx - i, ty = fy - j;
+  const i = Math.min(Math.floor(fx), g.nx - 2), j = Math.min(Math.floor(fy), g.ny - 2), tx = fx - i, ty = fy - j, h = idx(g);
   let u = 0, v = 0, sp = 0;
   for(const [di, dj, wt] of [[0,0,(1-tx)*(1-ty)],[1,0,tx*(1-ty)],[0,1,(1-tx)*ty],[1,1,tx*ty]]){
-    const k = (j + dj) * g.nx + i + di, s = g.spd[k][hour], d = g.dir[k][hour] * Math.PI / 180;
+    const k = (j + dj) * g.nx + i + di, s = g.spd[k][h], d = g.dir[k][h] * Math.PI / 180;
     u += -s * Math.sin(d) * wt; v += -s * Math.cos(d) * wt; sp += s * wt;
   }
   return [u, v, sp];
 }
+const sample = (lat, lon) => (local && map.getZoom() >= 8 && sampleGrid(local, lat, lon)) || (grid && sampleGrid(grid, lat, lon));
 function buildField(){
   if(!grid) return;
   sizeCanvas();
@@ -425,8 +445,8 @@ function arrow(l){ ctx.beginPath(); ctx.moveTo(-l, 0); ctx.lineTo(l, 0); ctx.mov
 map.on('movestart zoomstart', () => { moving = true; canvas.style.opacity = 0; });
 map.on('moveend zoomend resize', () => { moving = false; canvas.style.opacity = 1; clearTimeout(windTimer); windTimer = setTimeout(() => loadWind(false), 250); });
 function setHourLabel(){
-  const t = grid && grid.times[hour];
-  $('hourOut').textContent = !t ? 'Now' : hour === 0 ? 'Now · ' + fmtTime(t) : `${fmtDay(t)} (+${hour}h)`;
+  const t = grid ? new Date(refTime() + hour * 3600e3) : null;
+  $('hourOut').textContent = !t ? 'Now' : hour === 0 ? 'Now' : `${fmtDay(t)} (+${hour}h)`;
 }
 $('hour').addEventListener('input', e => { hour = +e.target.value; setHourLabel(); buildField(); });
 
