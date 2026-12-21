@@ -366,7 +366,8 @@ async function loadWind(force){
   }catch(err){
     if(/429/.test(err.message)) backoffUntil = Date.now() + 10*60e3;
     clearTimeout(windRetry); windRetry = setTimeout(() => loadWind(true), /429/.test(err.message) ? 10*60e3 + 1e3 : 120e3);
-    if(!grid){ errors.wind = 'Could not load wind data (' + err.message + '). Retrying shortly.'; $('windStat').textContent = '· unavailable'; status(); return; }
+    if(/daily/i.test(err.message)) backoffUntil = Date.now() + 60*60e3;
+    if(!grid){ errors.wind = /daily/i.test(err.message) ? 'Wind is paused: the free Open-Meteo daily request limit has been used up on this internet connection. It resets within a day.' : 'Could not load wind data (' + err.message + '). Retrying shortly.'; $('windStat').textContent = '· unavailable'; status(); return; }
   }
   const left = grid.len - 1 - Math.round((refTime() - grid.t0) / 3600e3);
   $('hour').max = Math.max(1, Math.min(24, left)); if(hour > +$('hour').max){ hour = +$('hour').max; $('hour').value = hour; }
