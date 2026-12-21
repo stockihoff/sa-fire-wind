@@ -143,6 +143,9 @@ const SRC = {
   meteo: 'https://api.open-meteo.com/v1/forecast',
   radar: 'https://api.rainviewer.com/public/weather-maps.json'
 };
+// Hourly wind grid published by this repo's GitHub Action (see .github/workflows/wind.yml).
+const GH = /\.github\.io$/.test(location.hostname) && location.pathname.split('/')[1] ? [location.hostname.split('.')[0], location.pathname.split('/')[1]] : ['stockihoff', 'sa-fire-wind'];
+SRC.windFile = `https://raw.githubusercontent.com/${GH[0]}/${GH[1]}/wind-data/wind.json`;
 const store = {
   get(k, d){ try{ const v = localStorage.getItem('sfw.'+k); return v==null ? d : JSON.parse(v); }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem('sfw.'+k, JSON.stringify(v)); }catch(e){} }
@@ -349,12 +352,15 @@ async function loadWind(force){
   if(Date.now() < backoffUntil) return buildField();
   try{
     if(!grid){ const c = store.get('windBase', null); if(c && Date.now() - c.at < 60*60e3) grid = c; }
-    if(!grid || force && Date.now() - grid.at > 30*60e3 || Date.now() - grid.at > 60*60e3){
+    const age = grid ? Date.now() - (grid.loaded || grid.at) : Infinity;
+    if(!grid || force && age > 30*60e3 || age > 60*60e3){
       $('windStat').textContent = '· loading';
-      grid = await fetchGrid(SA_BOX); store.set('windBase', grid);
+      let g = null;
+      try{ const f = await getJSON(SRC.windFile + '?t=' + Math.floor(Date.now() / 300e3), true); if(f && f.spd && f.len && Date.now() - f.at < 3*3600e3) g = f; }catch(e){}
+      grid = g || await fetchGrid(SA_BOX); grid.loaded = Date.now(); store.set('windBase', grid);
     }
     const z = map.getZoom();
-    if(z >= 9){
+    if(z >= 10){
       const vb = map.getBounds();
       if((!local || !L.latLngBounds([local.s, local.w], [local.n, local.e]).contains(vb) || Date.now() - local.at > 60*60e3) && Date.now() - lastLocalFetch > 15e3){
         lastLocalFetch = Date.now();
@@ -385,7 +391,7 @@ function sampleGrid(g, lat, lon){
   }
   return [u, v, sp];
 }
-const sample = (lat, lon) => (local && map.getZoom() >= 8 && sampleGrid(local, lat, lon)) || (grid && sampleGrid(grid, lat, lon));
+const sample = (lat, lon) => (local && map.getZoom() >= 9 && sampleGrid(local, lat, lon)) || (grid && sampleGrid(grid, lat, lon));
 function buildField(){
   if(!grid) return;
   sizeCanvas();

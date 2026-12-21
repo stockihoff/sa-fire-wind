@@ -1,0 +1,37 @@
+name: Update wind data
+
+on:
+  schedule:
+    - cron: "7 * * * *"   # hourly, a few minutes past the hour
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/fetch_wind.py
+      - .github/workflows/wind.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wind-data
+  cancel-in-progress: false
+
+jobs:
+  wind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch wind grid
+        run: python3 scripts/fetch_wind.py /tmp/wind.json
+      - name: Publish to the wind-data branch
+        run: |
+          mkdir /tmp/out && cd /tmp/out
+          cp /tmp/wind.json .
+          git init -q -b wind-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add wind.json
+          git commit -qm "Wind data $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" wind-data
