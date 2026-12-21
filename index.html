@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SA Fire &amp; Wind</title>
+<meta name="description" content="Live South Australian CFS incidents and warnings on one map, overlaid with animated wind speed and direction, a 24-hour wind forecast slider, rain radar and tap-anywhere local weather.">
+<meta name="theme-color" content="#14171a">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14171a);--ink:light-dark(#15181b,#eef0f2);--mute:light-dark(#5b636b,#a3abb3);--line:light-dark(#e3e6e9,#2a2f35);--panel:light-dark(rgba(255,255,255,.96),rgba(20,23,26,.94));--fire:#ff5a1f;--adv:#f2c200;--wa:#ff8a00;--ew:#e0182d}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;margin:0;line-height:1.1}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#map{position:fixed;inset:0;background:light-dark(#dfe3e6,#0f1113)}
+#wind{position:absolute;left:0;top:0;pointer-events:none;opacity:.9}
+.top{position:fixed;z-index:1000;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}
+.top>*{pointer-events:auto}
+.brand{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 4px 18px rgba(0,0,0,.18)}
+.brand h1{font-size:18px}
+.brand small{display:block;color:var(--mute);font-size:12px}
+.chip{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 12px;font-size:13px;font-weight:500;display:inline-flex;gap:6px;align-items:center;box-shadow:0 4px 18px rgba(0,0,0,.15);cursor:pointer;min-height:40px}
+.chip b{font-weight:700}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.sp{flex:1}
+.iconbtn{width:44px;height:44px;border-radius:12px;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.15)}
+.iconbtn svg{width:22px;height:22px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--fire);outline-offset:2px}
+</style>
+<div id="map" role="application" aria-label="Map of South Australia"></div>
+<div class="top">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path fill="#ff5a1f" d="M12 2c1 3.5-1.5 5-1.5 8 0 1.4.9 2.5 2.2 2.5 1.6 0 2.3-1.3 2.3-3 2.5 2 4 4.6 4 7.2C19 20.4 15.9 23 12 23s-7-2.6-7-6.3C5 11 12 8.5 12 2z"/></svg>
+    <div><h1>SA Fire &amp; Wind</h1><small id="clock">Loading live data…</small></div>
+  </div>
+  <button class="chip" id="chipFires" aria-label="Show incident list"><span class="dot" style="background:var(--fire)"></span><b id="nFires">–</b> <span id="lFires">incidents</span></button>
+  <button class="chip" id="chipWarn" aria-label="Show warnings list"><span class="dot" id="warnDot" style="background:#8a929a"></span><b id="nWarn">–</b> <span id="lWarn">warnings</span></button>
+  <span class="sp"></span>
+  <button class="iconbtn" id="btnLocate" aria-label="Go to my location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <button class="iconbtn" id="btnLayers" aria-label="Layers and settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg></button>
+</div>
+
+<style>
+.dock{position:fixed;z-index:1000;left:0;right:0;bottom:0;padding:0 10px calc(env(safe-area-inset-bottom) + 10px);display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.dock>*{pointer-events:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 6px 24px rgba(0,0,0,.22);max-width:560px;width:100%;margin:0 auto}
+.timebar{padding:10px 14px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center}
+.timebar label{font-size:13px;color:var(--mute)}
+.timebar output{font-weight:600;font-size:14px;white-space:nowrap}
+input[type=range]{width:100%;height:44px;accent-color:var(--fire)}
+.legend{display:flex;align-items:center;gap:8px;padding:0 14px 10px;font-size:12px;color:var(--mute)}
+.ramp{flex:1;height:8px;border-radius:4px;background:linear-gradient(90deg,#7fd3ff 0%,#4fd18b 17%,#e6dd3b 33%,#ff9f1c 50%,#ff3b30 75%,#d43dff 100%)}
+.wx{padding:14px;display:none}
+.wx.on{display:block}
+.wxhead{display:flex;gap:10px;align-items:flex-start}
+.wxhead h2{font-size:17px}
+.wxhead p{margin:2px 0 0;color:var(--mute);font-size:13px}
+.x{margin-left:auto;width:40px;height:40px;border:0;background:transparent;border-radius:10px;cursor:pointer;font-size:22px;line-height:1;flex:none}
+.big{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0}
+.big div{background:light-dark(#f3f5f7,#1d2125);border-radius:12px;padding:8px 10px}
+.big span{display:block;font-size:12px;color:var(--mute)}
+.big strong{font:700 19px/1.15 "Inter Tight",sans-serif}
+.big em{display:block}
+.big em{font-style:normal;font-size:12px;color:var(--mute)}
+.hours{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x mandatory}
+.hours div{flex:none;width:66px;text-align:center;font-size:12px;background:light-dark(#f3f5f7,#1d2125);border-radius:10px;padding:6px 2px;scroll-snap-align:start}
+.hours b{display:block;font-size:14px}
+.hours svg{width:18px;height:18px;display:block;margin:3px auto}
+@media(max-width:420px){.big div{padding:6px 8px}.big strong{font-size:17px}}
+</style>
+<div class="dock">
+  <div class="card wx" id="wx" aria-live="polite"></div>
+  <div class="card">
+    <div class="timebar">
+      <label for="hour">Wind</label>
+      <input type="range" id="hour" min="0" max="24" step="1" value="0" aria-label="Wind forecast hour">
+      <output id="hourOut" for="hour">Now</output>
+    </div>
+    <div class="legend"><span>0</span><div class="ramp" aria-hidden="true"></div><span>60+ km/h</span><span id="windStat"></span></div>
+  </div>
+</div>
+
+<style>
+.sheet{position:fixed;z-index:1100;top:0;right:0;bottom:0;width:min(400px,100%);background:var(--bg);border-left:1px solid var(--line);transform:translateX(105%);transition:transform .25s ease;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+.sheet.on{transform:none}
+.sheet header{display:flex;align-items:center;padding:14px 14px 10px;border-bottom:1px solid var(--line)}
+.sheet header h2{font-size:20px}
+.sheet .body{overflow-y:auto;padding:12px 14px calc(env(safe-area-inset-bottom) + 20px)}
+.row{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.row input[type=checkbox]{width:22px;height:22px;accent-color:var(--fire)}
+.row label{flex:1;cursor:pointer}
+.row small{display:block;color:var(--mute);font-size:12px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:8px 12px;cursor:pointer;min-height:40px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.item{display:block;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);padding:12px 0;cursor:pointer}
+.item h3{font-size:15px;display:flex;gap:8px;align-items:center}
+.item p{margin:3px 0 0;color:var(--mute);font-size:13px}
+.tag{font:600 11px/1 Inter,sans-serif;padding:4px 7px;border-radius:6px;color:#111;white-space:nowrap}
+.note{font-size:13px;color:var(--mute);margin:14px 0}
+.note a{color:inherit}
+.err{background:light-dark(#fff1ee,#3a1d18);border:1px solid light-dark(#ffcfc4,#6b2d22);border-radius:10px;padding:10px 12px;font-size:13px;margin:10px 0}
+.field{display:block;margin:12px 0}
+.field span{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+.field input{width:100%;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.btn{border:1px solid var(--line);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 14px;cursor:pointer;min-height:44px;font-weight:600}
+</style>
+<aside class="sheet" id="sheet" aria-hidden="true">
+  <header><h2 id="sheetTitle">Layers</h2><button class="x" id="sheetClose" aria-label="Close">×</button></header>
+  <div class="body" id="sheetBody"></div>
+</aside>
+
+<style>
+.leaflet-container{font:inherit}
+.leaflet-popup-content{margin:12px 14px;font-size:13px;line-height:1.45}
+.leaflet-popup-content h3{font-size:15px;margin-bottom:6px}
+.leaflet-popup-content dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0}
+.leaflet-popup-content dt{color:#6b737b}
+.leaflet-popup-content dd{margin:0}
+.fireicon{filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))}
+.leaflet-control-attribution{font-size:10px}
+.leaflet-bottom{bottom:150px}
+</style>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+/* ---------- config ---------- */
+const TZ = 'Australia/Adelaide';
+const SRC = {
+  cfs: 'https://cfs.geohub.sa.gov.au/server/rest/services/CFS_Incident_Read/CFS_Incidents/MapServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson',
+  mfs: 'https://cfs.geohub.sa.gov.au/server/rest/services/CFS_Incident_Read/MFS_Incidents/MapServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson',
+  cfsJson: 'https://data.eso.sa.gov.au/prod/cfs/criimson/cfs_current_incidents.json',
+  cap: 'https://data.eso.sa.gov.au/prod/cfs/criimson/cfs_cap_incidents.xml',
+  meteo: 'https://api.open-meteo.com/v1/forecast',
+  radar: 'https://api.rainviewer.com/public/weather-maps.json'
+};
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem('sfw.'+k); return v==null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem('sfw.'+k, JSON.stringify(v)); }catch(e){} }
+};
+const prefs = Object.assign({fires:true, mfs:false, warnings:true, wind:true, windStyle: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'arrows' : 'flow', radar:false, proxy:''}, store.get('prefs', {}));
+const savePrefs = () => store.set('prefs', prefs);
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = (d, opts) => new Intl.DateTimeFormat('en-AU', Object.assign({timeZone:TZ, hour:'numeric', minute:'2-digit'}, opts||{})).format(d);
+const fmtDay = d => new Intl.DateTimeFormat('en-AU', {timeZone:TZ, weekday:'short', hour:'numeric'}).format(d);
+const DIRS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const compass = deg => DIRS[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16];
+const via = url => prefs.proxy ? prefs.proxy + encodeURIComponent(url) : url;
+async function getText(url, direct){
+  const r = await fetch(direct ? url : via(url), {cache:'no-store'});
+  if(!r.ok) throw new Error('HTTP ' + r.status);
+  return r.text();
+}
+const getJSON = async (url, direct) => JSON.parse(await getText(url, direct));
+function speedColor(s){
+  const stops = [[0,[127,211,255]],[10,[79,209,139]],[20,[230,221,59]],[30,[255,159,28]],[45,[255,59,48]],[60,[212,61,255]]];
+  if(s >= 60) return 'rgb(212,61,255)';
+  for(let i=1;i<stops.length;i++){
+    if(s <= stops[i][0]){
+      const [a, ca] = stops[i-1], [b, cb] = stops[i], t = (s-a)/(b-a);
+      return `rgb(${ca.map((c,k)=>Math.round(c+(cb[k]-c)*t)).join(',')})`;
+    }
+  }
+}
+const WMO = {0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Fog',51:'Light drizzle',53:'Drizzle',55:'Heavy drizzle',61:'Light rain',63:'Rain',65:'Heavy rain',66:'Freezing rain',67:'Freezing rain',71:'Light snow',73:'Snow',75:'Heavy snow',80:'Showers',81:'Showers',82:'Heavy showers',95:'Thunderstorm',96:'Thunderstorm, hail',99:'Thunderstorm, hail'};
+
+/* ---------- map ---------- */
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+const map = L.map('map', {zoomControl:false, attributionControl:true, worldCopyJump:false, minZoom:5}).setView(store.get('view', [-34.4, 138.9]), store.get('zoom', 7));
+L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`, {
+  subdomains:'abcd', maxZoom:18,
+  attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a> · Incidents © SA CFS · Wind <a href="https://open-meteo.com">Open-Meteo</a>'
+}).addTo(map);
+map.createPane('warn').style.zIndex = 420;
+const fireLayer = L.layerGroup().addTo(map);
+const mfsLayer = L.layerGroup();
+const warnLayer = L.layerGroup().addTo(map);
+let radarLayer = null, pinMarker = null, meMarker = null;
+map.on('moveend', () => { const c = map.getCenter(); store.set('view', [+c.lat.toFixed(3), +c.lng.toFixed(3)]); store.set('zoom', map.getZoom()); });
+
+/* ---------- incidents ---------- */
+let incidents = [], mfsIncidents = [], warnings = [], lastUpdate = null, errors = {};
+const STATUS_COL = s => /going|uncontrol/i.test(s) ? '#ff3b1f' : /contain/i.test(s) ? '#ff9f1c' : /control/i.test(s) ? '#e6c229' : /safe|complete/i.test(s) ? '#7c8a96' : '#ff5a1f';
+function fireIcon(color, size){
+  const svg = `<svg class="fireicon" width="${size}" height="${size}" viewBox="0 0 24 24"><circle cx="12" cy="13" r="10.5" fill="#fff"/><path fill="${color}" d="M12 3c.9 3-1.3 4.4-1.3 7 0 1.2.8 2.2 1.9 2.2 1.4 0 2-1.1 2-2.6 2.2 1.7 3.4 4 3.4 6.2C18 19 15.3 21.3 12 21.3S6 19 6 15.8C6 10.9 12 8.7 12 3z"/></svg>`;
+  return L.divIcon({html:svg, className:'', iconSize:[size,size], iconAnchor:[size/2,size/2]});
+}
+const LABELS = {incident_name:'Incident', name:'Location', first_report:'First reported', status:'Status', region:'Region', aircraft:'Aircraft', event:'Type'};
+function normalise(p, coords, src){
+  const lower = {}; for(const k in p) lower[k.toLowerCase()] = p[k];
+  let t = lower.first_report ?? lower.date;
+  let when = null;
+  if(typeof t === 'number') when = new Date(t);
+  else if(t){ const d = new Date(t + (lower.time && !/\d:\d/.test(t) ? ' ' + lower.time : '')); if(!isNaN(d)) when = d; }
+  return {
+    src, lat: coords[1], lon: coords[0],
+    title: lower.incident_name || lower.type || lower.event || 'Incident',
+    place: lower.name || lower.location_name || lower.location || '',
+    status: lower.status || '', region: lower.region || '', aircraft: lower.aircraft || '',
+    level: lower.level || '', resources: lower.resources || '', type: lower.event || lower.type || '',
+    when, raw: p
+  };
+}
+function parseEsoJson(data){
+  const arr = Array.isArray(data) ? data : (data.incidents || data.features || Object.values(data).find(Array.isArray) || []);
+  return arr.map(o => {
+    let lat, lon;
+    for(const k in o){ const lk = k.toLowerCase(); if(lk === 'lat' || lk === 'latitude') lat = +o[k]; if(lk === 'long' || lk === 'lon' || lk === 'lng' || lk === 'longitude') lon = +o[k]; }
+    if((lat == null || lon == null) && typeof (o.Location || o.location) === 'string'){
+      const m = (o.Location || o.location).match(/(-?\d+\.\d+)[ ,]+(-?\d+\.\d+)/);
+      if(m){ const a = +m[1], b = +m[2]; if(a < 0){ lat = a; lon = b; } else { lat = b; lon = a; } }
+    }
+    return (isFinite(lat) && isFinite(lon)) ? normalise(o, [lon, lat], 'CFS') : null;
+  }).filter(Boolean);
+}
+async function loadFires(){
+  try{
+    const g = await getJSON(SRC.cfs);
+    incidents = (g.features || []).filter(f => f.geometry && f.geometry.coordinates).map(f => normalise(f.properties, f.geometry.coordinates, 'CFS'));
+    delete errors.fires;
+  }catch(e){
+    try{ incidents = parseEsoJson(await getJSON(SRC.cfsJson)); delete errors.fires; }
+    catch(e2){ errors.fires = 'Could not load CFS incidents (' + e2.message + ').'; }
+  }
+  if(prefs.mfs){
+    try{ const g = await getJSON(SRC.mfs); mfsIncidents = (g.features||[]).filter(f=>f.geometry).map(f => normalise(f.properties, f.geometry.coordinates, 'MFS')); delete errors.mfs; }
+    catch(e){ errors.mfs = 'Could not load MFS incidents.'; }
+  }
+  drawFires(); lastUpdate = new Date(); status();
+}
+function incPopup(i){
+  const rows = [['Location', i.place], ['Type', i.type !== i.title ? i.type : ''], ['Status', i.status], ['Level', i.level], ['Region', i.region], ['Resources', i.resources], ['Aircraft', i.aircraft], ['First reported', i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : '']]
+    .filter(r => r[1] !== '' && r[1] != null);
+  return `<h3>${esc(i.title)}</h3><dl>${rows.map(r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl><p style="margin:8px 0 0"><a href="https://www.cfs.sa.gov.au/" target="_blank" rel="noopener">CFS warnings ↗</a></p>`;
+}
+function drawFires(){
+  fireLayer.clearLayers(); mfsLayer.clearLayers();
+  for(const i of incidents){
+    const big = /going|uncontrol/i.test(i.status);
+    L.marker([i.lat, i.lon], {icon: fireIcon(STATUS_COL(i.status), big ? 34 : 26), zIndexOffset: big ? 500 : 0, keyboard:true, title:i.title}).bindPopup(incPopup(i), {minWidth:240, maxWidth:300}).addTo(fireLayer);
+  }
+  for(const i of mfsIncidents) L.circleMarker([i.lat, i.lon], {radius:6, color:'#fff', weight:2, fillColor:'#b0213a', fillOpacity:1}).bindPopup(incPopup(i)).addTo(mfsLayer);
+  const nf = incidents.length + (prefs.mfs ? mfsIncidents.length : 0);
+  $('nFires').textContent = nf; $('lFires').textContent = nf === 1 ? 'incident' : 'incidents';
+}
+
+/* ---------- warnings (CAP) ---------- */
+const LEVELS = [
+  {re:/emergency/i, name:'Emergency Warning', col:'#e0182d'},
+  {re:/watch\s*(and|&)\s*act/i, name:'Watch and Act', col:'#ff8a00'},
+  {re:/advice/i, name:'Advice', col:'#f2c200'}
+];
+const levelOf = txt => LEVELS.find(l => l.re.test(txt)) || {name:'Information', col:'#8a929a'};
+const T = (el, name) => { const n = el.getElementsByTagNameNS('*', name)[0]; return n ? n.textContent.trim() : ''; };
+async function loadWarnings(){
+  try{
+    const xml = new DOMParser().parseFromString(await getText(SRC.cap), 'application/xml');
+    if(xml.getElementsByTagName('parsererror').length) throw new Error('bad XML');
+    const out = [];
+    for(const info of xml.getElementsByTagNameNS('*', 'info')){
+      const alert = info.parentNode;
+      const headline = T(info, 'headline'), event = T(info, 'event');
+      const lv = levelOf([headline, event, T(info,'severity'), T(info,'description')].join(' '));
+      const shapes = [];
+      for(const area of info.getElementsByTagNameNS('*', 'area')){
+        for(const p of area.getElementsByTagNameNS('*', 'polygon')){
+          const pts = p.textContent.trim().split(/\s+/).map(s => s.split(',').map(Number)).filter(a => a.length >= 2 && isFinite(a[0]) && isFinite(a[1]));
+          if(pts.length > 2) shapes.push({poly: pts});
+        }
+        for(const c of area.getElementsByTagNameNS('*', 'circle')){
+          const m = c.textContent.trim().match(/(-?[\d.]+),(-?[\d.]+)\s+([\d.]+)/);
+          if(m) shapes.push({circle:[+m[1], +m[2]], r: +m[3] * 1000});
+        }
+      }
+      out.push({
+        id: T(alert, 'identifier') + headline, headline: headline || event || 'Warning', event, level: lv,
+        area: [...info.getElementsByTagNameNS('*','areaDesc')].map(a => a.textContent.trim()).join(', '),
+        desc: T(info, 'description'), instr: T(info, 'instruction'), web: T(info, 'web'),
+        sent: T(alert, 'sent'), expires: T(info, 'expires'), shapes
+      });
+    }
+    const seen = new Set(); warnings = out.filter(w => !seen.has(w.id) && seen.add(w.id));
+    warnings.sort((a,b) => LEVELS.indexOf(b.level) - LEVELS.indexOf(a.level));
+    delete errors.warn;
+  }catch(e){ errors.warn = 'Could not load CFS warnings (' + e.message + '). Check Alert SA.'; }
+  drawWarnings(); status();
+}
+function drawWarnings(){
+  warnLayer.clearLayers();
+  for(const w of warnings){
+    const pop = `<h3>${esc(w.headline)}</h3><p style="margin:0 0 6px"><span class="tag" style="background:${w.level.col}">${esc(w.level.name)}</span></p>${w.area ? `<p style="margin:0 0 6px">${esc(w.area)}</p>` : ''}${w.instr ? `<p style="margin:0">${esc(w.instr.slice(0,400))}${w.instr.length > 400 ? '…' : ''}</p>` : ''}${w.web ? `<p style="margin:8px 0 0"><a href="${esc(w.web)}" target="_blank" rel="noopener">Full warning ↗</a></p>` : ''}`;
+    for(const s of w.shapes){
+      const style = {pane:'warn', color:w.level.col, weight:2, fillColor:w.level.col, fillOpacity:.22};
+      (s.poly ? L.polygon(s.poly, style) : L.circle(s.circle, Object.assign({radius:s.r}, style))).bindPopup(pop, {minWidth:240, maxWidth:300}).addTo(warnLayer);
+    }
+  }
+  $('nWarn').textContent = warnings.length; $('lWarn').textContent = warnings.length === 1 ? 'warning' : 'warnings';
+  $('warnDot').style.background = warnings[0] ? warnings[0].level.col : '#8a929a';
+}
+
+/* ---------- wind field ---------- */
+const canvas = document.createElement('canvas'); canvas.id = 'wind';
+map.createPane('windPane').style.zIndex = 450;
+map.getPane('windPane').style.pointerEvents = 'none';
+map.getPane('windPane').appendChild(canvas);
+const ctx = canvas.getContext('2d');
+let grid = null, hour = 0, field = null, particles = [], raf = 0, moving = false, windTimer = 0;
+const CELL = 10;
+function sizeCanvas(){
+  const s = map.getSize(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = s.x * dpr; canvas.height = s.y * dpr; canvas.style.width = s.x + 'px'; canvas.style.height = s.y + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
+}
+async function loadWind(force){
+  if(!prefs.wind) return;
+  const b = map.getBounds().pad(0.25), z = map.getZoom();
+  if(!force && grid && grid.bounds.contains(map.getBounds()) && Math.abs(grid.zoom - z) < 2 && Date.now() - grid.at < 45*60e3) return buildField();
+  const W = map.getSize().x, H = map.getSize().y;
+  const nx = Math.max(6, Math.min(14, Math.round(12 * Math.sqrt(W / H)))), ny = Math.max(6, Math.min(16, Math.round(12 * Math.sqrt(H / W))));
+  const s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
+  const lats = [], lons = [];
+  for(let j = 0; j < ny; j++) for(let i = 0; i < nx; i++){ lats.push((n - (n - s) * j / (ny - 1)).toFixed(2)); lons.push((w + (e - w) * i / (nx - 1)).toFixed(2)); }
+  const url = `${SRC.meteo}?latitude=${lats.join(',')}&longitude=${lons.join(',')}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&forecast_hours=25&timezone=${encodeURIComponent(TZ)}&wind_speed_unit=kmh`;
+  $('windStat').textContent = '· loading';
+  try{
+    let d = await getJSON(url, true); if(!Array.isArray(d)) d = [d];
+    grid = {nx, ny, s, n, w, e, zoom:z, at:Date.now(), bounds:L.latLngBounds([s, w], [n, e]),
+      times: d[0].hourly.time.map(t => new Date(t + ':00' + offsetFor(d[0]))),
+      spd: d.map(p => p.hourly.wind_speed_10m), dir: d.map(p => p.hourly.wind_direction_10m), gust: d.map(p => p.hourly.wind_gusts_10m)};
+    $('hour').max = grid.times.length - 1;
+    delete errors.wind;
+  }catch(err){ errors.wind = 'Could not load wind data (' + err.message + ').'; $('windStat').textContent = '· unavailable'; status(); return; }
+  setHourLabel(); buildField(); status();
+}
+function offsetFor(p){ const s = p.utc_offset_seconds || 0, a = Math.abs(s); return (s < 0 ? '-' : '+') + String(Math.floor(a/3600)).padStart(2,'0') + ':' + String(Math.floor(a%3600/60)).padStart(2,'0'); }
+function sample(lat, lon){
+  const g = grid, fx = (lon - g.w) / (g.e - g.w) * (g.nx - 1), fy = (g.n - lat) / (g.n - g.s) * (g.ny - 1);
+  if(fx < 0 || fy < 0 || fx > g.nx - 1 || fy > g.ny - 1) return null;
+  const i = Math.min(Math.floor(fx), g.nx - 2), j = Math.min(Math.floor(fy), g.ny - 2), tx = fx - i, ty = fy - j;
+  let u = 0, v = 0, sp = 0;
+  for(const [di, dj, wt] of [[0,0,(1-tx)*(1-ty)],[1,0,tx*(1-ty)],[0,1,(1-tx)*ty],[1,1,tx*ty]]){
+    const k = (j + dj) * g.nx + i + di, s = g.spd[k][hour], d = g.dir[k][hour] * Math.PI / 180;
+    u += -s * Math.sin(d) * wt; v += -s * Math.cos(d) * wt; sp += s * wt;
+  }
+  return [u, v, sp];
+}
+function buildField(){
+  if(!grid) return;
+  sizeCanvas();
+  const s = map.getSize(), cols = Math.ceil(s.x / CELL) + 1, rows = Math.ceil(s.y / CELL) + 1;
+  field = {cols, rows, u: new Float32Array(cols*rows), v: new Float32Array(cols*rows), s: new Float32Array(cols*rows), ok: new Uint8Array(cols*rows)};
+  let max = 0, sum = 0, cnt = 0;
+  for(let r = 0; r < rows; r++) for(let c = 0; c < cols; c++){
+    const ll = map.containerPointToLatLng([c*CELL, r*CELL]), x = sample(ll.lat, ll.lng), k = r*cols + c;
+    if(x){ field.u[k] = x[0]; field.v[k] = x[1]; field.s[k] = x[2]; field.ok[k] = 1; max = Math.max(max, x[2]); sum += x[2]; cnt++; }
+  }
+  $('windStat').textContent = cnt ? `· avg ${Math.round(sum/cnt)}, max ${Math.round(max)}` : '';
+  startAnim();
+}
+function look(x, y){
+  if(!field) return null;
+  const c = Math.round(x / CELL), r = Math.round(y / CELL);
+  if(c < 0 || r < 0 || c >= field.cols || r >= field.rows) return null;
+  const k = r*field.cols + c; return field.ok[k] ? [field.u[k], field.v[k], field.s[k]] : null;
+}
+function startAnim(){
+  cancelAnimationFrame(raf);
+  const s = map.getSize();
+  ctx.clearRect(0, 0, s.x, s.y);
+  if(!prefs.wind || !field) return;
+  if(prefs.windStyle === 'arrows') return drawArrows();
+  const N = Math.round(Math.max(500, Math.min(2600, s.x * s.y / 340)));
+  particles = Array.from({length:N}, () => spawn(s));
+  let last = 0;
+  const step = t => {
+    raf = requestAnimationFrame(step);
+    if(moving || t - last < 28) return; last = t;
+    ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = 'rgba(0,0,0,0.86)'; ctx.fillRect(0, 0, s.x, s.y);
+    ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+    for(const p of particles){
+      const f = look(p.x, p.y);
+      if(!f || p.age++ > p.life){ Object.assign(p, spawn(s)); continue; }
+      const k = 0.07, nx = p.x + f[0]*k, ny = p.y - f[1]*k;
+      ctx.strokeStyle = speedColor(f[2]); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(nx, ny); ctx.stroke();
+      p.x = nx; p.y = ny;
+    }
+  };
+  raf = requestAnimationFrame(step);
+}
+const spawn = s => ({x: Math.random()*s.x, y: Math.random()*s.y, age: 0, life: 40 + Math.random()*70});
+function drawArrows(){
+  const s = map.getSize(), gap = 56;
+  ctx.font = '600 11px Inter, sans-serif'; ctx.textAlign = 'center';
+  for(let y = gap/2; y < s.y; y += gap) for(let x = gap/2; x < s.x; x += gap){
+    const f = look(x, y); if(!f) continue;
+    const a = Math.atan2(-f[1], f[0]), L2 = 8 + Math.min(f[2], 60) / 4, col = speedColor(f[2]);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 4.5; arrow(L2); ctx.strokeStyle = col; ctx.lineWidth = 2.5; arrow(L2);
+    ctx.restore();
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText(Math.round(f[2]), x, y + 22); ctx.fillStyle = '#fff'; ctx.fillText(Math.round(f[2]), x, y + 22);
+  }
+}
+function arrow(l){ ctx.beginPath(); ctx.moveTo(-l, 0); ctx.lineTo(l, 0); ctx.moveTo(l - 6, -5); ctx.lineTo(l, 0); ctx.lineTo(l - 6, 5); ctx.stroke(); }
+map.on('movestart zoomstart', () => { moving = true; canvas.style.opacity = 0; });
+map.on('moveend zoomend resize', () => { moving = false; canvas.style.opacity = 1; clearTimeout(windTimer); windTimer = setTimeout(() => loadWind(false), 250); });
+function setHourLabel(){
+  const t = grid && grid.times[hour];
+  $('hourOut').textContent = !t ? 'Now' : hour === 0 ? 'Now · ' + fmtTime(t) : `${fmtDay(t)} (+${hour}h)`;
+}
+$('hour').addEventListener('input', e => { hour = +e.target.value; setHourLabel(); buildField(); });
+
+/* ---------- point weather ---------- */
+async function showWeather(lat, lon, label){
+  const box = $('wx'); box.classList.add('on');
+  box.innerHTML = `<div class="wxhead"><div><h2>${esc(label || 'Selected point')}</h2><p>Loading weather…</p></div><button class="x" data-close aria-label="Close weather">×</button></div>`;
+  if(pinMarker) pinMarker.remove();
+  pinMarker = L.circleMarker([lat, lon], {radius:7, color:'#fff', weight:3, fillColor:'#1a73e8', fillOpacity:1}).addTo(map);
+  const url = `${SRC.meteo}?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation_probability&forecast_hours=24&timezone=${encodeURIComponent(TZ)}&wind_speed_unit=kmh`;
+  try{
+    const d = await getJSON(url, true), c = d.current, h = d.hourly, off = offsetFor(d);
+    const near = incidents.map(i => ({i, km: dist(lat, lon, i.lat, i.lon)})).filter(x => x.km < 50).sort((a,b) => a.km - b.km)[0];
+    box.innerHTML = `<div class="wxhead"><div><h2>${esc(label || `${lat.toFixed(2)}, ${lon.toFixed(2)}`)}</h2><p>${esc(WMO[c.weather_code] || '')} · updated ${esc(fmtTime(new Date(c.time + ':00' + off)))}${near ? ` · nearest incident ${near.km.toFixed(0)} km ${compass(bearing(lat, lon, near.i.lat, near.i.lon))}` : ''}</p></div><button class="x" data-close aria-label="Close weather">×</button></div>
+    <div class="big">
+      <div><span>Temp</span><strong>${Math.round(c.temperature_2m)}°</strong><em>feels ${Math.round(c.apparent_temperature)}°</em></div>
+      <div><span>Wind</span><strong>${Math.round(c.wind_speed_10m)}</strong><em>km/h from ${compass(c.wind_direction_10m)}</em></div>
+      <div><span>Gusts</span><strong>${Math.round(c.wind_gusts_10m)}</strong><em>km/h</em></div>
+      <div><span>Humidity</span><strong>${Math.round(c.relative_humidity_2m)}%</strong><em>${c.precipitation ? c.precipitation + ' mm rain' : 'no rain'}</em></div>
+    </div>
+    <div class="hours" aria-label="Next 24 hours">${h.time.map((t,k) => `<div><span>${esc(fmtTime(new Date(t + ':00' + off), {minute:undefined}))}</span><b>${Math.round(h.temperature_2m[k])}°</b><svg viewBox="0 0 24 24" style="transform:rotate(${h.wind_direction_10m[k] + 180}deg)"><path d="M12 3l5 9h-3.5v9h-3v-9H7z" fill="${speedColor(h.wind_speed_10m[k])}"/></svg>${Math.round(h.wind_speed_10m[k])}<br><span style="color:var(--mute)">g${Math.round(h.wind_gusts_10m[k])} · ${Math.round(h.relative_humidity_2m[k])}%</span></div>`).join('')}</div>`;
+  }catch(e){
+    box.querySelector('p').textContent = 'Weather unavailable (' + e.message + ').';
+  }
+}
+const dist = (a, b, c, d) => { const R = 6371, r = Math.PI/180, x = Math.sin((c-a)*r/2)**2 + Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2; return 2*R*Math.asin(Math.sqrt(x)); };
+const bearing = (a, b, c, d) => { const r = Math.PI/180, y = Math.sin((d-b)*r)*Math.cos(c*r), x = Math.cos(a*r)*Math.sin(c*r) - Math.sin(a*r)*Math.cos(c*r)*Math.cos((d-b)*r); return (Math.atan2(y, x)/r + 360) % 360; };
+$('wx').addEventListener('click', e => { if(e.target.closest('[data-close]')){ $('wx').classList.remove('on'); if(pinMarker){ pinMarker.remove(); pinMarker = null; } } });
+map.on('click', e => showWeather(e.latlng.lat, e.latlng.lng));
+
+/* ---------- radar ---------- */
+async function setRadar(on){
+  if(radarLayer){ radarLayer.remove(); radarLayer = null; }
+  if(!on) return;
+  try{
+    const d = await getJSON(SRC.radar, true), f = d.radar.past[d.radar.past.length - 1];
+    radarLayer = L.tileLayer(`${d.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`, {opacity:.65, maxNativeZoom:7, maxZoom:18, zIndex:300, attribution:'Radar <a href="https://www.rainviewer.com">RainViewer</a>'}).addTo(map);
+    delete errors.radar;
+  }catch(e){ errors.radar = 'Rain radar unavailable.'; }
+  status();
+}
+
+/* ---------- side sheet ---------- */
+function openSheet(kind){
+  $('sheet').classList.add('on'); $('sheet').setAttribute('aria-hidden', 'false');
+  renderSheet(kind); $('sheetClose').focus();
+}
+function closeSheet(){ $('sheet').classList.remove('on'); $('sheet').setAttribute('aria-hidden', 'true'); }
+let sheetKind = null;
+function renderSheet(kind){
+  sheetKind = kind = kind || sheetKind;
+  const body = $('sheetBody'), errs = Object.values(errors).map(e => `<div class="err">${esc(e)}</div>`).join('');
+  if(kind === 'layers'){
+    $('sheetTitle').textContent = 'Layers';
+    const tog = (id, label, sub) => `<div class="row"><input type="checkbox" id="p_${id}" ${prefs[id] ? 'checked' : ''}><label for="p_${id}">${label}${sub ? `<small>${sub}</small>` : ''}</label></div>`;
+    body.innerHTML = errs +
+      tog('fires', 'CFS incidents', 'Country Fire Service, refreshed every 5 minutes') +
+      tog('warnings', 'CFS warning areas', 'Advice, Watch and Act, Emergency Warning') +
+      tog('mfs', 'MFS incidents', 'Metropolitan Fire Service') +
+      tog('wind', 'Wind', 'Open-Meteo forecast, 10 m above ground') +
+      `<div class="row"><label>Wind style</label><div class="seg" role="group" aria-label="Wind style"><button data-ws="flow" aria-pressed="${prefs.windStyle === 'flow'}">Flow</button><button data-ws="arrows" aria-pressed="${prefs.windStyle === 'arrows'}">Arrows</button></div></div>` +
+      tog('radar', 'Rain radar', 'Latest RainViewer frame') +
+      `<form id="proxyForm"><label class="field"><span>Proxy prefix (only if feeds are blocked by your browser)</span><input id="proxy" type="url" inputmode="url" placeholder="https://your-proxy.example/?url=" value="${esc(prefs.proxy)}"></label><button class="btn" type="submit">Save and reload data</button></form>` +
+      `<p class="note">For official alerts, keep the <a href="https://www.alert.sa.gov.au" target="_blank" rel="noopener">Alert SA</a> app installed. This map doesn't send notifications. Check <a href="https://www.cfs.sa.gov.au/ratings/" target="_blank" rel="noopener">fire danger ratings and total fire bans</a> on the CFS site. Bushfire Information Hotline: 1800 362 361. Emergency: 000.</p>` +
+      `<p class="note">Incident data © SA Country Fire Service (CC BY-NC-ND), for personal, non-commercial use. Wind and weather by Open-Meteo.</p>`;
+  } else if(kind === 'fires'){
+    $('sheetTitle').textContent = `Incidents (${incidents.length})`;
+    const list = [...incidents].sort((a,b) => (/going/i.test(b.status) - /going/i.test(a.status)) || ((b.when||0) - (a.when||0)));
+    body.innerHTML = errs + (list.length ? list.map((i, k) => `<button class="item" data-inc="${incidents.indexOf(i)}"><h3><span class="dot" style="background:${STATUS_COL(i.status)}"></span>${esc(i.title)}</h3><p>${esc([i.place, i.status, i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : ''].filter(Boolean).join(' · '))}</p></button>`).join('') : '<p class="note">No current CFS incidents.</p>');
+  } else {
+    $('sheetTitle').textContent = `Warnings (${warnings.length})`;
+    body.innerHTML = errs + (warnings.length ? warnings.map((w, k) => `<button class="item" data-warn="${k}"><h3><span class="tag" style="background:${w.level.col}">${esc(w.level.name)}</span></h3><p style="color:var(--ink);font-weight:600">${esc(w.headline)}</p><p>${esc(w.area)}</p></button>`).join('') : '<p class="note">No current CFS warnings.</p>') +
+      `<p class="note">Warnings shown here come from the CFS public feed. Flood, storm and heatwave warnings are in <a href="https://www.alert.sa.gov.au" target="_blank" rel="noopener">Alert SA</a> and the <a href="https://www.bom.gov.au/sa/warnings/" target="_blank" rel="noopener">BOM</a>.</p>`;
+  }
+}
+$('sheetClose').addEventListener('click', closeSheet);
+$('btnLayers').addEventListener('click', () => openSheet('layers'));
+$('chipFires').addEventListener('click', () => openSheet('fires'));
+$('chipWarn').addEventListener('click', () => openSheet('warnings'));
+addEventListener('keydown', e => { if(e.key === 'Escape') closeSheet(); });
+$('sheetBody').addEventListener('change', e => {
+  const id = e.target.id.replace(/^p_/, ''); if(!(id in prefs) || e.target.type !== 'checkbox') return;
+  prefs[id] = e.target.checked; savePrefs(); applyPrefs(id);
+});
+$('sheetBody').addEventListener('click', e => {
+  const ws = e.target.closest('[data-ws]'), inc = e.target.closest('[data-inc]'), wn = e.target.closest('[data-warn]');
+  if(ws){ prefs.windStyle = ws.dataset.ws; savePrefs(); renderSheet(); startAnim(); }
+  if(inc){ const i = incidents[+inc.dataset.inc]; closeSheet(); map.setView([i.lat, i.lon], Math.max(map.getZoom(), 10)); setTimeout(() => fireLayer.eachLayer(m => { const p = m.getLatLng(); if(p.lat === i.lat && p.lng === i.lon) m.openPopup(); }), 400); }
+  if(wn){ const w = warnings[+wn.dataset.warn]; closeSheet(); const own = w.shapes.map(s => s.poly ? L.polygon(s.poly) : L.circle(s.circle, {radius:s.r}).addTo(map)); if(own.length){ const b = L.featureGroup(own).getBounds(); own.forEach(l => l.remove()); map.fitBounds(b, {padding:[40, 40], maxZoom:11}); } }
+});
+$('sheetBody').addEventListener('submit', e => {
+  if(e.target.id !== 'proxyForm') return; e.preventDefault();
+  prefs.proxy = $('proxy').value.trim(); savePrefs(); refreshAll();
+});
+function applyPrefs(id){
+  if(id === 'fires') prefs.fires ? fireLayer.addTo(map) : fireLayer.remove();
+  if(id === 'mfs'){ if(prefs.mfs){ mfsLayer.addTo(map); loadFires(); } else { mfsLayer.remove(); mfsIncidents = []; drawFires(); } }
+  if(id === 'warnings') prefs.warnings ? warnLayer.addTo(map) : warnLayer.remove();
+  if(id === 'wind'){ if(prefs.wind){ canvas.style.display = ''; loadWind(true); } else { cancelAnimationFrame(raf); canvas.style.display = 'none'; } }
+  if(id === 'radar') setRadar(prefs.radar);
+}
+
+/* ---------- locate ---------- */
+$('btnLocate').addEventListener('click', () => {
+  if(!navigator.geolocation){ return; }
+  navigator.geolocation.getCurrentPosition(p => {
+    const ll = [p.coords.latitude, p.coords.longitude];
+    if(meMarker) meMarker.remove();
+    meMarker = L.circleMarker(ll, {radius:8, color:'#fff', weight:3, fillColor:'#1a73e8', fillOpacity:1}).addTo(map);
+    map.setView(ll, Math.max(map.getZoom(), 10)); showWeather(ll[0], ll[1], 'Your location');
+  }, () => { errors.loc = 'Location unavailable. Allow location access for this page.'; status(); openSheet('layers'); }, {enableHighAccuracy:false, timeout:10000});
+});
+
+/* ---------- status + refresh ---------- */
+function status(){
+  const bad = Object.keys(errors).length;
+  $('clock').textContent = (lastUpdate ? 'Updated ' + fmtTime(lastUpdate) : 'Loading…') + (bad ? ` · ${bad} source${bad > 1 ? 's' : ''} failed` : '');
+  if($('sheet').classList.contains('on')) renderSheet();
+}
+function refreshAll(){ loadFires(); loadWarnings(); loadWind(true); if(prefs.radar) setRadar(true); }
+if(!prefs.fires) fireLayer.remove();
+if(!prefs.warnings) warnLayer.remove();
+if(prefs.mfs) mfsLayer.addTo(map);
+if(!prefs.wind) canvas.style.display = 'none';
+refreshAll();
+setInterval(() => { loadFires(); loadWarnings(); }, 5*60e3);
+setInterval(() => { loadWind(true); if(prefs.radar) setRadar(true); }, 30*60e3);
+document.addEventListener('visibilitychange', () => { if(!document.hidden && lastUpdate && Date.now() - lastUpdate > 4*60e3) refreshAll(); });
+}
+</script>
+</body>
+</html>
