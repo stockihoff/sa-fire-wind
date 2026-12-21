@@ -149,7 +149,8 @@ const store = {
   get(k, d){ try{ const v = localStorage.getItem('sfw.'+k); return v==null ? d : JSON.parse(v); }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem('sfw.'+k, JSON.stringify(v)); }catch(e){} }
 };
-const prefs = Object.assign({fires:true, mfs:false, warnings:true, wind:true, windStyle: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'arrows' : 'flow', radar:false, proxy:''}, store.get('prefs', {}));
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+const prefs = Object.assign({fires:true, mfs:false, warnings:true, wind:true, windStyle: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'arrows' : 'flow', radar:false, proxy:'', base: dark ? 'dark' : 'streets'}, store.get('prefs', {}));
 const savePrefs = () => store.set('prefs', prefs);
 
 /* ---------- helpers ---------- */
@@ -179,12 +180,21 @@ function speedColor(s){
 const WMO = {0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Fog',51:'Light drizzle',53:'Drizzle',55:'Heavy drizzle',61:'Light rain',63:'Rain',65:'Heavy rain',66:'Freezing rain',67:'Freezing rain',71:'Light snow',73:'Snow',75:'Heavy snow',80:'Showers',81:'Showers',82:'Heavy showers',95:'Thunderstorm',96:'Thunderstorm, hail',99:'Thunderstorm, hail'};
 
 /* ---------- map ---------- */
-const dark = matchMedia('(prefers-color-scheme: dark)').matches;
 const map = L.map('map', {zoomControl:false, attributionControl:true, worldCopyJump:false, minZoom:5}).setView(store.get('view', [-34.4, 138.9]), store.get('zoom', 7));
-L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`, {
-  subdomains:'abcd', maxZoom:18,
-  attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a> · Incidents © SA CFS · Wind <a href="https://open-meteo.com">Open-Meteo</a>'
-}).addTo(map);
+const DATA_ATTR = ' · Incidents © SA CFS · Wind <a href="https://open-meteo.com">Open-Meteo</a>';
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+const BASES = {
+  streets: {name:'Streets', url:'https://tile.openstreetmap.org/{z}/{x}/{y}.png', opt:{maxZoom:19, attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}},
+  dark: {name:'Dark', url: ESRI + 'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', opt:{maxZoom:18, maxNativeZoom:16, attribution:'Tiles © Esri'}},
+  satellite: {name:'Satellite', url: ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', opt:{maxZoom:18, attribution:'Imagery © Esri, Maxar, Earthstar Geographics'}}
+};
+let baseLayer = null;
+function setBase(key){
+  const b = BASES[key] || BASES.streets;
+  if(baseLayer) baseLayer.remove();
+  baseLayer = L.tileLayer(b.url, Object.assign({}, b.opt, {attribution: b.opt.attribution + DATA_ATTR})).addTo(map);
+}
+setBase(prefs.base);
 map.createPane('warn').style.zIndex = 420;
 const fireLayer = L.layerGroup().addTo(map);
 const mfsLayer = L.layerGroup();
@@ -482,6 +492,7 @@ function renderSheet(kind){
       tog('mfs', 'MFS incidents', 'Metropolitan Fire Service') +
       tog('wind', 'Wind', 'Open-Meteo forecast, 10 m above ground') +
       `<div class="row"><label>Wind style</label><div class="seg" role="group" aria-label="Wind style"><button data-ws="flow" aria-pressed="${prefs.windStyle === 'flow'}">Flow</button><button data-ws="arrows" aria-pressed="${prefs.windStyle === 'arrows'}">Arrows</button></div></div>` +
+      `<div class="row"><label>Map</label><div class="seg" role="group" aria-label="Base map">${Object.entries(BASES).map(([k, b]) => `<button data-base="${k}" aria-pressed="${prefs.base === k}">${b.name}</button>`).join('')}</div></div>` +
       tog('radar', 'Rain radar', 'Latest RainViewer frame') +
       `<form id="proxyForm"><label class="field"><span>Proxy prefix (only if feeds are blocked by your browser)</span><input id="proxy" type="url" inputmode="url" placeholder="https://your-proxy.example/?url=" value="${esc(prefs.proxy)}"></label><button class="btn" type="submit">Save and reload data</button></form>` +
       `<p class="note">For official alerts, keep the <a href="https://www.alert.sa.gov.au" target="_blank" rel="noopener">Alert SA</a> app installed. This map doesn't send notifications. Check <a href="https://www.cfs.sa.gov.au/ratings/" target="_blank" rel="noopener">fire danger ratings and total fire bans</a> on the CFS site. Bushfire Information Hotline: 1800 362 361. Emergency: 000.</p>` +
@@ -506,6 +517,8 @@ $('sheetBody').addEventListener('change', e => {
   prefs[id] = e.target.checked; savePrefs(); applyPrefs(id);
 });
 $('sheetBody').addEventListener('click', e => {
+  const bs = e.target.closest('[data-base]');
+  if(bs){ prefs.base = bs.dataset.base; savePrefs(); setBase(prefs.base); renderSheet(); }
   const ws = e.target.closest('[data-ws]'), inc = e.target.closest('[data-inc]'), wn = e.target.closest('[data-warn]');
   if(ws){ prefs.windStyle = ws.dataset.ws; savePrefs(); renderSheet(); startAnim(); }
   if(inc){ const i = incidents[+inc.dataset.inc]; closeSheet(); map.setView([i.lat, i.lon], Math.max(map.getZoom(), 10)); setTimeout(() => fireLayer.eachLayer(m => { const p = m.getLatLng(); if(p.lat === i.lat && p.lng === i.lon) m.openPopup(); }), 400); }
