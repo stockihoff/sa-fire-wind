@@ -45,6 +45,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   </div>
   <button class="chip" id="chipFires" aria-label="Show incident list"><span class="dot" style="background:var(--fire)"></span><b id="nFires">–</b> <span id="lFires">incidents</span></button>
   <button class="chip" id="chipWarn" aria-label="Show warnings list"><span class="dot" id="warnDot" style="background:#8a929a"></span><b id="nWarn">–</b> <span id="lWarn">warnings</span></button>
+  <button class="chip" id="chipZones" aria-label="Show watch zones"><span class="dot" id="zoneDot" style="background:#8a929a"></span><span id="zoneTxt">Watch zones</span></button>
   <span class="sp"></span>
   <button class="iconbtn" id="btnLocate" aria-label="Go to my location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
   <button class="iconbtn" id="btnLayers" aria-label="Layers and settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg></button>
@@ -78,6 +79,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--fire)}
 .hours svg{width:18px;height:18px;display:block;margin:3px auto}
 @media(max-width:420px){.big div{padding:6px 8px}.big strong{font-size:17px}}
 </style>
+<div class="placebar" id="placeBar" hidden><span>Tap the map to place a zone</span><button class="btn2" id="placeCancel">Cancel</button></div>
 <div class="dock">
   <div class="card wx" id="wx" aria-live="polite"></div>
   <div class="card">
@@ -113,6 +115,16 @@ input[type=range]{width:100%;height:44px;accent-color:var(--fire)}
 .field{display:block;margin:12px 0}
 .field span{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
 .field input{width:100%;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.placebar{position:fixed;z-index:1050;left:50%;top:calc(env(safe-area-inset-top) + 118px);transform:translateX(-50%);white-space:nowrap;font-size:15px;background:#1a73e8;color:#fff;border-radius:14px;padding:8px 8px 8px 14px;display:flex;gap:10px;align-items:center;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.placebar[hidden]{display:none}
+.btn2{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:8px 12px;cursor:pointer;min-height:44px;font-weight:600}
+.zone{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:0 0 12px}
+.zone h3{font-size:16px;display:flex;gap:8px;align-items:center}
+.zone p{margin:6px 0 0;font-size:14px}
+.zbtns{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.field select{width:100%;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.legend2{display:grid;grid-template-columns:28px 1fr;gap:6px 10px;align-items:center;font-size:13px;margin:12px 0}
+.legend2 svg{width:24px;height:24px}
 .btn{border:1px solid var(--line);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 14px;cursor:pointer;min-height:44px;font-weight:600}
 </style>
 <aside class="sheet" id="sheet" aria-hidden="true">
@@ -128,7 +140,9 @@ input[type=range]{width:100%;height:44px;accent-color:var(--fire)}
 .leaflet-popup-content dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0}
 .leaflet-popup-content dt{color:#6b737b}
 .leaflet-popup-content dd{margin:0}
-.fireicon{filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))}
+.mk{filter:drop-shadow(0 1px 2px rgba(0,0,0,.45));display:block}
+.zpin{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font:600 12px/1 Inter,sans-serif;background:#fff;color:#15181b;border-radius:999px;padding:4px 8px 4px 6px;display:flex;gap:5px;align-items:center;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.zpin span{width:9px;height:9px;border-radius:50%}
 .leaflet-control-attribution{font-size:10px}
 .leaflet-bottom{bottom:150px}
 </style>
@@ -220,14 +234,23 @@ const LEVELS = [
   {re:/advice/i, name:'Advice', col:'#f2c200'}
 ];
 const levelOf = txt => LEVELS.find(l => l.re.test(txt || ''));
-const STATUS_COL = s => /going|uncontrol/i.test(s) ? '#ff3b1f' : /contain/i.test(s) ? '#ff9f1c' : /control/i.test(s) ? '#e6c229' : /safe|complete|finish/i.test(s) ? '#7c8a96' : '#ff5a1f';
+const STATUS_COL = s => /going|uncontrol/i.test(s) ? '#d7261e' : /contain/i.test(s) ? '#e8710a' : /control/i.test(s) ? '#b58a00' : /safe|complete|finish/i.test(s) ? '#7c8a96' : '#d7261e';
 const isOver = s => /safe|complete|finish/i.test(s || '');
 const clean = s => String(s || '').replace(/^[\s,]+|[\s,]+$/g, '');
 const nice = s => { s = clean(s); return (s === s.toUpperCase() || s === s.toLowerCase()) ? s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()) : s; };
-function fireIcon(color, size, ring){
-  const r = ring ? `<circle cx="12" cy="13" r="11.2" fill="none" stroke="${ring}" stroke-width="2.6"/>` : '';
-  const svg = `<svg class="fireicon" width="${size}" height="${size}" viewBox="0 0 24 24"><circle cx="12" cy="13" r="10.5" fill="#fff"/>${r}<path fill="${color}" d="M12 3c.9 3-1.3 4.4-1.3 7 0 1.2.8 2.2 1.9 2.2 1.4 0 2-1.1 2-2.6 2.2 1.7 3.4 4 3.4 6.2C18 19 15.3 21.3 12 21.3S6 19 6 15.8C6 10.9 12 8.7 12 3z"/></svg>`;
-  return L.divIcon({html:svg, className:'', iconSize:[size,size], iconAnchor:[size/2,size/2]});
+// Markers in the style of the Australian Warning System: triangles for warnings, round markers for incidents.
+const FLAME = 'M12 3.5c.4 2.6 3.3 4.1 3.3 7.3 0 .8-.2 1.5-.5 2.1.9-.4 1.6-1.3 1.8-2.4 1.1 1.3 1.8 3 1.8 4.7 0 3.6-2.9 5.8-6.4 5.8s-6.4-2.2-6.4-5.8c0-2.8 1.7-4.6 3.1-6.2.1 1.2.6 2.2 1.4 2.7-.3-3.5 1.5-5.8 1.9-8.2z';
+const BANG = 'M10.6 6h2.8l-.5 8h-1.8zM12 15.8a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z';
+function incIcon(i){
+  const over = isOver(i.status), fire = /fire|burn/i.test(i.cat + ' ' + i.type), glyph = fire ? FLAME : BANG;
+  if(i.level){
+    const s = i.level.name === 'Emergency Warning' ? 40 : 36, ink = i.level.name === 'Emergency Warning' ? '#fff' : '#1a1a1a';
+    const svg = `<svg class="mk" width="${s}" height="${s}" viewBox="0 0 24 24"><path d="M12 1.6 23 21.4H1z" fill="${i.level.col}" stroke="#1a1a1a" stroke-width="1.1" stroke-linejoin="round"/><path d="${glyph}" fill="${ink}" transform="translate(12 15.6) scale(.58) translate(-12 -13)"/></svg>`;
+    return L.divIcon({html: svg, className: '', iconSize: [s, s], iconAnchor: [s/2, s*0.62]});
+  }
+  const s = over ? 18 : /going|uncontrol/i.test(i.status) ? 28 : 24;
+  const svg = `<svg class="mk" width="${s}" height="${s}" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="${STATUS_COL(i.status)}" stroke="#fff" stroke-width="1.8"/><path d="${glyph}" fill="#fff" transform="translate(12 12.2) scale(.72) translate(-12 -13)"/></svg>`;
+  return L.divIcon({html: svg, className: '', iconSize: [s, s], iconAnchor: [s/2, s/2]});
 }
 async function loadFires(){
   try{
@@ -244,7 +267,7 @@ async function loadFires(){
         id: a.ident || a.objectid, lat, lon,
         place: nice(a.inc_name) || nice(fromTitle) || 'Unnamed',
         location: nice(a.location), type: nice(a.event || a.sub_cat || String(a.title || '').split(':')[0]) || 'Incident',
-        status: a.inc_status || '', level: levelOf(a.warn_level), district: nice(a.fbd),
+        status: a.inc_status || '', cat: a.cat || '', level: levelOf(a.warn_level), district: nice(a.fbd),
         authority: a.authority || '', mfs: /metropolitan/i.test(a.authority || ''),
         when: a.updated || a.sent ? new Date(a.updated || a.sent) : null,
         cta: a.cta || '', instr: a.instruct || '', web: a.web || '', ref: a.incs || ''
@@ -258,6 +281,11 @@ async function loadFires(){
   drawFires(); drawWarnings(); lastUpdate = new Date(); status();
 }
 const shown = () => incidents.filter(i => prefs.mfs || !i.mfs);
+function legendRows(){
+  const ex = (o, label) => `${incIcon(o).options.html.replace(/width="\d+" height="\d+"/, '')}<span>${label}</span>`;
+  return [ex({level: LEVELS[2], cat: 'Fire'}, 'Advice'), ex({level: LEVELS[1], cat: 'Fire'}, 'Watch and Act'), ex({level: LEVELS[0], cat: 'Fire'}, 'Emergency Warning'),
+    ex({status: 'Going', cat: 'Fire'}, 'Going'), ex({status: 'Contained', cat: 'Fire'}, 'Contained'), ex({status: 'Controlled', cat: 'Fire'}, 'Controlled'), ex({status: 'Safe', cat: 'Fire'}, 'Safe / finished'), ex({status: 'Going', cat: 'Rescue', type: ''}, 'Other incident')].join('');
+}
 function incPopup(i){
   const rows = [['Status', i.status], ['Warning', i.level ? i.level.name : ''], ['Location', i.location], ['District', i.district], ['Agency', i.mfs ? 'MFS' : /country fire/i.test(i.authority) ? 'CFS' : i.authority], ['Updated', i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : '']]
     .filter(r => r[1]);
@@ -269,11 +297,12 @@ function drawFires(){
   const list = shown();
   for(const i of list){
     const big = /going|uncontrol/i.test(i.status) || i.level, over = isOver(i.status);
-    L.marker([i.lat, i.lon], {icon: fireIcon(STATUS_COL(i.status), big ? 34 : over ? 20 : 26, i.level && i.level.col), zIndexOffset: i.level ? 1000 : big ? 500 : over ? -500 : 0, keyboard:true, title:i.place})
+    L.marker([i.lat, i.lon], {icon: incIcon(i), zIndexOffset: i.level ? 1000 : big ? 500 : over ? -500 : 0, keyboard:true, title:i.place})
       .bindPopup(incPopup(i), {minWidth:240, maxWidth:300}).addTo(fireLayer);
   }
   const active = list.filter(i => !isOver(i.status)).length;
   $('nFires').textContent = active; $('lFires').textContent = active === 1 ? 'incident' : 'incidents';
+  drawZones();
 }
 
 /* ---------- warnings (Alert SA / CFS CAP-AU feed) ---------- */
@@ -327,6 +356,64 @@ function drawWarnings(){
   $('warnDot').style.background = warnings[0] ? warnings[0].level.col : '#8a929a';
 }
 
+/* ---------- watch zones (saved on this device) ---------- */
+const zoneLayer = L.layerGroup().addTo(map);
+let placing = false, pending = null, pendingRing = null;
+const zones = () => prefs.zones || (prefs.zones = []);
+function windNow(lat, lon){ return grid ? sampleGrid(grid, lat, lon, 0) : null; }
+// How the wind at an incident moves it relative to a zone.
+function drift(i, z){
+  const w = windNow(i.lat, i.lon); if(!w || w[2] < 3) return null;
+  const to = (Math.atan2(w[0], w[1]) * 180 / Math.PI + 360) % 360, b = bearing(i.lat, i.lon, z.lat, z.lon);
+  const d = Math.abs(((to - b + 540) % 360) - 180);
+  return {speed: Math.round(w[2]), from: compass((to + 180) % 360), rel: d < 45 ? 'toward' : d > 135 ? 'away from' : 'across from', toward: d < 45};
+}
+function zoneStatus(z){
+  const act = shown().filter(i => !isOver(i.status)).map(i => ({i, km: dist(z.lat, z.lon, i.lat, i.lon)})).sort((a, b) => a.km - b.km);
+  const inside = act.filter(x => x.km <= z.r), warn = inside.find(x => x.i.level);
+  const n = act[0] || null;
+  const col = warn ? warn.i.level.col : inside.length ? '#ff5a1f' : '#2e9d57';
+  return {near: n, inside, col, dir: n ? compass(bearing(z.lat, z.lon, n.i.lat, n.i.lon)) : '', drift: n ? drift(n.i, z) : null};
+}
+const zonesFor = i => zones().filter(z => dist(z.lat, z.lon, i.lat, i.lon) <= z.r).map(z => z.name);
+function drawZones(){
+  zoneLayer.clearLayers();
+  for(const z of zones()){
+    const st = zoneStatus(z);
+    L.circle([z.lat, z.lon], {radius: z.r * 1000, color: st.col, weight: 2, dashArray: '6 6', fill: true, fillOpacity: .04, interactive: false}).addTo(zoneLayer);
+    L.marker([z.lat, z.lon], {icon: L.divIcon({className: '', html: `<div class="zpin"><span style="background:${st.col}"></span>${esc(z.name)}</div>`, iconSize: [0, 0]}), interactive: false, keyboard: false}).addTo(zoneLayer);
+  }
+  const zs = zones();
+  if(!zs.length){ $('zoneTxt').textContent = 'Watch zones'; $('zoneDot').style.background = '#8a929a'; return; }
+  const ranked = zs.map(z => ({z, st: zoneStatus(z)})).sort((a, b) => (b.st.inside.length - a.st.inside.length) || ((a.st.near ? a.st.near.km : 1e9) - (b.st.near ? b.st.near.km : 1e9)));
+  const top = ranked[0];
+  $('zoneDot').style.background = top.st.col;
+  $('zoneTxt').textContent = top.st.near ? `${top.z.name} · ${Math.round(top.st.near.km)} km` : `${top.z.name} · clear`;
+}
+function zonesSheet(body, errs){
+  $('sheetTitle').textContent = 'Watch zones';
+  const zs = zones();
+  const cards = zs.map((z, k) => {
+    const st = zoneStatus(z), n = st.near, dr = st.drift;
+    const head = st.inside.length ? `<b style="color:${({'#f2c200': '#8a6d00', '#ff8a00': '#b85c00'})[st.col] || st.col}">${st.inside.length} active within ${z.r} km</b>` : `No active incidents within ${z.r} km`;
+    const near = n ? `<p>Nearest: <b>${esc(n.i.type)} · ${esc(n.i.place)}</b>, ${Math.round(n.km)} km ${esc(st.dir)}${n.i.status ? ' · ' + esc(n.i.status) : ''}${n.i.level ? ` <span class="tag" style="background:${n.i.level.col}">${esc(n.i.level.name)}</span>` : ''}</p>` : '<p>No active incidents in SA.</p>';
+    const wind = n && dr ? `<p>Wind there: ${dr.speed} km/h from ${esc(dr.from)}, blowing <b${dr.toward ? ' style="color:#c4320a"' : ''}>${esc(dr.rel)}</b> ${esc(z.name)}</p>` : '';
+    return `<div class="zone"><h3><span class="dot" style="background:${st.col}"></span>${esc(z.name)}</h3><p>${head}</p>${near}${wind}<div class="zbtns"><button class="btn2" data-zgo="${k}">Show on map</button><button class="btn2" data-zdel="${k}">Remove</button></div></div>`;
+  }).join('');
+  const form = pending ? `<form id="zoneForm" class="zone"><h3>New zone</h3><label class="field"><span>Name</span><input id="zname" maxlength="24" placeholder="Home" required></label><label class="field"><span>Radius</span><select id="zr">${[5, 10, 20, 30, 50].map(r => `<option value="${r}"${r === 20 ? ' selected' : ''}>${r} km</option>`).join('')}</select></label><div class="zbtns"><button class="btn" type="submit">Save zone</button><button class="btn2" type="button" data-zcancel>Cancel</button></div></form>`
+    : `<div class="zbtns"><button class="btn" data-zadd>Add a zone on the map</button><button class="btn2" data-zme>Use my location</button></div>`;
+  body.innerHTML = errs + form + (cards || (pending ? '' : '<p class="note">Add home, work or anywhere you care about. Zones are saved on this phone only.</p>')) +
+    '<p class="note">"Blowing toward" compares the current wind at the incident with the direction to your zone. It is a rough guide, not a fire spread prediction.</p>';
+  if(pending) setTimeout(() => $('zname') && $('zname').focus(), 50);
+}
+function startPending(lat, lon){
+  pending = {lat, lon}; placing = false; $('placeBar').hidden = true;
+  if(pendingRing) pendingRing.remove();
+  pendingRing = L.circle([lat, lon], {radius: 20000, color: '#1a73e8', weight: 2, dashArray: '6 6', fillOpacity: .06}).addTo(map);
+  openSheet('zones');
+}
+function clearPending(){ pending = null; if(pendingRing){ pendingRing.remove(); pendingRing = null; } }
+
 /* ---------- wind field ---------- */
 const canvas = document.createElement('canvas'); canvas.id = 'wind';
 map.createPane('windPane').style.zIndex = 450;
@@ -356,7 +443,7 @@ async function fetchGrid(box){
     spd: d.map(p => p.hourly.wind_speed_10m), dir: d.map(p => p.hourly.wind_direction_10m)});
 }
 const refTime = () => grid ? grid.t0 + Math.max(0, Math.floor((Date.now() - grid.t0) / 3600e3)) * 3600e3 : Date.now();
-const idx = g => Math.max(0, Math.min(g.len - 1, Math.round((refTime() + hour * 3600e3 - g.t0) / 3600e3)));
+const idx = (g, h = hour) => Math.max(0, Math.min(g.len - 1, Math.round((refTime() + h * 3600e3 - g.t0) / 3600e3)));
 async function loadWind(force){
   if(!prefs.wind) return;
   if(Date.now() < backoffUntil) return buildField();
@@ -387,13 +474,13 @@ async function loadWind(force){
   }
   const left = grid.len - 1 - Math.round((refTime() - grid.t0) / 3600e3);
   $('hour').max = Math.max(1, Math.min(24, left)); if(hour > +$('hour').max){ hour = +$('hour').max; $('hour').value = hour; }
-  setHourLabel(); buildField(); status();
+  setHourLabel(); buildField(); drawZones(); status();
 }
 function offsetFor(p){ const s = p.utc_offset_seconds || 0, a = Math.abs(s); return (s < 0 ? '-' : '+') + String(Math.floor(a/3600)).padStart(2,'0') + ':' + String(Math.floor(a%3600/60)).padStart(2,'0'); }
-function sampleGrid(g, lat, lon){
+function sampleGrid(g, lat, lon, hh = hour){
   const fx = (lon - g.w) / (g.e - g.w) * (g.nx - 1), fy = (g.n - lat) / (g.n - g.s) * (g.ny - 1);
   if(fx < 0 || fy < 0 || fx > g.nx - 1 || fy > g.ny - 1) return null;
-  const i = Math.min(Math.floor(fx), g.nx - 2), j = Math.min(Math.floor(fy), g.ny - 2), tx = fx - i, ty = fy - j, h = idx(g);
+  const i = Math.min(Math.floor(fx), g.nx - 2), j = Math.min(Math.floor(fy), g.ny - 2), tx = fx - i, ty = fy - j, h = idx(g, hh);
   let u = 0, v = 0, sp = 0;
   for(const [di, dj, wt] of [[0,0,(1-tx)*(1-ty)],[1,0,tx*(1-ty)],[0,1,(1-tx)*ty],[1,1,tx*ty]]){
     const k = (j + dj) * g.nx + i + di, s = g.spd[k][h], d = g.dir[k][h] * Math.PI / 180;
@@ -492,7 +579,7 @@ async function showWeather(lat, lon, label){
 const dist = (a, b, c, d) => { const R = 6371, r = Math.PI/180, x = Math.sin((c-a)*r/2)**2 + Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2; return 2*R*Math.asin(Math.sqrt(x)); };
 const bearing = (a, b, c, d) => { const r = Math.PI/180, y = Math.sin((d-b)*r)*Math.cos(c*r), x = Math.cos(a*r)*Math.sin(c*r) - Math.sin(a*r)*Math.cos(c*r)*Math.cos((d-b)*r); return (Math.atan2(y, x)/r + 360) % 360; };
 $('wx').addEventListener('click', e => { if(e.target.closest('[data-close]')){ $('wx').classList.remove('on'); if(pinMarker){ pinMarker.remove(); pinMarker = null; } } });
-map.on('click', e => showWeather(e.latlng.lat, e.latlng.lng));
+map.on('click', e => placing ? startPending(e.latlng.lat, e.latlng.lng) : showWeather(e.latlng.lat, e.latlng.lng));
 
 /* ---------- radar ---------- */
 async function setRadar(on){
@@ -511,7 +598,7 @@ function openSheet(kind){
   $('sheet').classList.add('on'); $('sheet').setAttribute('aria-hidden', 'false');
   renderSheet(kind); $('sheetClose').focus();
 }
-function closeSheet(){ $('sheet').classList.remove('on'); $('sheet').setAttribute('aria-hidden', 'true'); }
+function closeSheet(){ if(sheetKind === 'zones' && pending && !placing) clearPending(); $('sheet').classList.remove('on'); $('sheet').setAttribute('aria-hidden', 'true'); }
 let sheetKind = null;
 function renderSheet(kind){
   sheetKind = kind = kind || sheetKind;
@@ -527,6 +614,7 @@ function renderSheet(kind){
       `<div class="row"><label>Wind style</label><div class="seg" role="group" aria-label="Wind style"><button data-ws="flow" aria-pressed="${prefs.windStyle === 'flow'}">Flow</button><button data-ws="arrows" aria-pressed="${prefs.windStyle === 'arrows'}">Arrows</button></div></div>` +
       `<div class="row"><label>Map</label><div class="seg" role="group" aria-label="Base map">${Object.entries(BASES).map(([k, b]) => `<button data-base="${k}" aria-pressed="${prefs.base === k}">${b.name}</button>`).join('')}</div></div>` +
       tog('radar', 'Rain radar', 'Latest RainViewer frame') +
+      `<div class="legend2">${legendRows()}</div>` +
       `<form id="proxyForm"><label class="field"><span>Proxy prefix (only if feeds are blocked by your browser)</span><input id="proxy" type="url" inputmode="url" placeholder="https://your-proxy.example/?url=" value="${esc(prefs.proxy)}"></label><button class="btn" type="submit">Save and reload data</button></form>` +
       `<p class="note">For official alerts, keep the <a href="https://www.alert.sa.gov.au" target="_blank" rel="noopener">Alert SA</a> app installed. This map doesn't send notifications. Check <a href="https://www.cfs.sa.gov.au/ratings/" target="_blank" rel="noopener">fire danger ratings and total fire bans</a> on the CFS site. Bushfire Information Hotline: 1800 362 361. Emergency: 000.</p>` +
       `<p class="note">Incident and warning data © SA Country Fire Service / SAFECOM public feeds, for personal, non-commercial use. Wind and weather by Open-Meteo.</p>`;
@@ -536,7 +624,9 @@ function renderSheet(kind){
     const act = list.filter(i => !isOver(i.status)).length;
     $('sheetTitle').textContent = `Incidents (${act} active)`;
     body.innerHTML = errs + (feedTime && !isNaN(feedTime) ? `<p class="note" style="margin-top:0">Feed updated ${esc(fmtTime(feedTime, {day:'numeric', month:'short'}))}</p>` : '') +
-      (list.length ? list.map(i => `<button class="item" data-inc="${incidents.indexOf(i)}"><h3><span class="dot" style="background:${STATUS_COL(i.status)}"></span>${esc(i.type)} · ${esc(i.place)}${i.level ? ` <span class="tag" style="background:${i.level.col}">${esc(i.level.name)}</span>` : ''}</h3><p>${esc([i.status, i.district, i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : ''].filter(Boolean).join(' · '))}</p></button>`).join('') : '<p class="note">No current incidents.</p>');
+      (list.length ? list.map(i => `<button class="item" data-inc="${incidents.indexOf(i)}"><h3><span class="dot" style="background:${STATUS_COL(i.status)}"></span>${esc(i.type)} · ${esc(i.place)}${i.level ? ` <span class="tag" style="background:${i.level.col}">${esc(i.level.name)}</span>` : ''}</h3><p>${esc([zonesFor(i).length ? 'In ' + zonesFor(i).join(', ') : '', i.status, i.district, i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : ''].filter(Boolean).join(' · '))}</p></button>`).join('') : '<p class="note">No current incidents.</p>');
+  } else if(kind === 'zones'){
+    zonesSheet(body, errs);
   } else {
     $('sheetTitle').textContent = `Warnings (${warnings.length})`;
     body.innerHTML = errs + (warnings.length ? warnings.map((w, k) => `<button class="item" data-warn="${k}"><h3><span class="tag" style="background:${w.level.col}">${esc(w.level.name)}</span></h3><p style="color:var(--ink);font-weight:600">${esc(w.headline)}</p><p>${esc(w.area)}</p></button>`).join('') : '<p class="note">No current CFS warnings.</p>') +
@@ -547,12 +637,20 @@ $('sheetClose').addEventListener('click', closeSheet);
 $('btnLayers').addEventListener('click', () => openSheet('layers'));
 $('chipFires').addEventListener('click', () => openSheet('fires'));
 $('chipWarn').addEventListener('click', () => openSheet('warnings'));
+$('chipZones').addEventListener('click', () => openSheet('zones'));
+$('placeCancel').addEventListener('click', () => { placing = false; $('placeBar').hidden = true; openSheet('zones'); });
 addEventListener('keydown', e => { if(e.key === 'Escape') closeSheet(); });
 $('sheetBody').addEventListener('change', e => {
   const id = e.target.id.replace(/^p_/, ''); if(!(id in prefs) || e.target.type !== 'checkbox') return;
   prefs[id] = e.target.checked; savePrefs(); applyPrefs(id);
 });
 $('sheetBody').addEventListener('click', e => {
+  if(e.target.closest('[data-zadd]')){ closeSheet(); map.closePopup(); $('wx').classList.remove('on'); placing = true; $('placeBar').hidden = false; return; }
+  if(e.target.closest('[data-zcancel]')){ clearPending(); renderSheet(); return; }
+  if(e.target.closest('[data-zme]')){ locateMe(ll => startPending(ll[0], ll[1])); return; }
+  const zg = e.target.closest('[data-zgo]'), zd = e.target.closest('[data-zdel]');
+  if(zg){ const z = zones()[+zg.dataset.zgo]; closeSheet(); map.fitBounds(L.latLng(z.lat, z.lon).toBounds(z.r * 2000), {padding: [30, 30]}); return; }
+  if(zd){ zones().splice(+zd.dataset.zdel, 1); savePrefs(); drawZones(); renderSheet(); return; }
   const bs = e.target.closest('[data-base]');
   if(bs){ prefs.base = bs.dataset.base; savePrefs(); setBase(prefs.base); startAnim(); renderSheet(); }
   const ws = e.target.closest('[data-ws]'), inc = e.target.closest('[data-inc]'), wn = e.target.closest('[data-warn]');
@@ -561,6 +659,12 @@ $('sheetBody').addEventListener('click', e => {
   if(wn){ const w = warnings[+wn.dataset.warn]; closeSheet(); const own = w.shapes.map(s => s.poly ? L.polygon(s.poly) : L.circle(s.circle, {radius:s.r}).addTo(map)); if(own.length){ const b = L.featureGroup(own).getBounds(); own.forEach(l => l.remove()); map.fitBounds(b, {padding:[40, 40], maxZoom:11}); } }
 });
 $('sheetBody').addEventListener('submit', e => {
+  if(e.target.id === 'zoneForm'){
+    e.preventDefault();
+    const name = $('zname').value.trim() || 'Zone ' + (zones().length + 1);
+    zones().push({id: Date.now(), name: name.slice(0, 24), lat: +pending.lat.toFixed(4), lon: +pending.lon.toFixed(4), r: +$('zr').value});
+    savePrefs(); clearPending(); drawZones(); renderSheet(); return;
+  }
   if(e.target.id !== 'proxyForm') return; e.preventDefault();
   prefs.proxy = $('proxy').value.trim(); savePrefs(); refreshAll();
 });
@@ -573,15 +677,17 @@ function applyPrefs(id){
 }
 
 /* ---------- locate ---------- */
-$('btnLocate').addEventListener('click', () => {
-  if(!navigator.geolocation){ return; }
+function locateMe(then){
+  if(!navigator.geolocation){ errors.loc = 'Location is not available in this browser.'; status(); return; }
   navigator.geolocation.getCurrentPosition(p => {
+    delete errors.loc;
     const ll = [p.coords.latitude, p.coords.longitude];
     if(meMarker) meMarker.remove();
     meMarker = L.circleMarker(ll, {radius:8, color:'#fff', weight:3, fillColor:'#1a73e8', fillOpacity:1}).addTo(map);
-    map.setView(ll, Math.max(map.getZoom(), 10)); showWeather(ll[0], ll[1], 'Your location');
-  }, () => { errors.loc = 'Location unavailable. Allow location access for this page.'; status(); openSheet('layers'); }, {enableHighAccuracy:false, timeout:10000});
-});
+    map.setView(ll, Math.max(map.getZoom(), 10)); then(ll);
+  }, () => { errors.loc = 'Location unavailable. Allow location access for this page.'; status(); }, {enableHighAccuracy:false, timeout:10000});
+}
+$('btnLocate').addEventListener('click', () => locateMe(ll => showWeather(ll[0], ll[1], 'Your location')));
 
 /* ---------- status + refresh ---------- */
 function status(){
