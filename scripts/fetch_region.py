@@ -4,6 +4,7 @@ Run by .github/workflows/region.yml every 10 minutes. The web app reads these fe
 directly when the browser allows it, and falls back to this copy when it doesn't.
 Only features within RADIUS_KM of Mildura are kept, so the file stays small.
 """
+import gzip
 import json
 import math
 import sys
@@ -44,7 +45,10 @@ def point(geom):
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+        raw = r.read()
+    if raw[:2] == b"\x1f\x8b":  # some servers send gzip even when not asked
+        raw = gzip.decompress(raw)
+    return json.loads(raw.decode("utf-8-sig"))
 
 
 def main(out="region.json"):
