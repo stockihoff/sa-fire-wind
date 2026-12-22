@@ -161,12 +161,13 @@ const SRC = {
 // Hourly wind grid published by this repo's GitHub Action (see .github/workflows/wind.yml).
 const GH = /\.github\.io$/.test(location.hostname) && location.pathname.split('/')[1] ? [location.hostname.split('.')[0], location.pathname.split('/')[1]] : ['stockihoff', 'sa-fire-wind'];
 SRC.windFile = `https://raw.githubusercontent.com/${GH[0]}/${GH[1]}/wind-data/wind.json`;
+SRC.region = `https://raw.githubusercontent.com/${GH[0]}/${GH[1]}/region-data/region.json`;
 const store = {
   get(k, d){ try{ const v = localStorage.getItem('sfw.'+k); return v==null ? d : JSON.parse(v); }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem('sfw.'+k, JSON.stringify(v)); }catch(e){} }
 };
 const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-const prefs = Object.assign({fires:true, mfs:false, warnings:true, wind:true, windStyle: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'arrows' : 'flow', radar:false, proxy:'', base: dark ? 'dark' : 'streets'}, store.get('prefs', {}));
+const prefs = Object.assign({fires:true, mfs:false, warnings:true, wind:true, windStyle: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'arrows' : 'flow', radar:false, region:true, proxy:'', base: dark ? 'dark' : 'streets'}, store.get('prefs', {}));
 const savePrefs = () => store.set('prefs', prefs);
 
 /* ---------- helpers ---------- */
@@ -234,7 +235,7 @@ const LEVELS = [
   {re:/advice/i, name:'Advice', col:'#f2c200'}
 ];
 const levelOf = txt => LEVELS.find(l => l.re.test(txt || ''));
-const STATUS_COL = s => /going|uncontrol/i.test(s) ? '#d7261e' : /contain/i.test(s) ? '#e8710a' : /control/i.test(s) ? '#b58a00' : /safe|complete|finish/i.test(s) ? '#7c8a96' : '#d7261e';
+const STATUS_COL = s => /going|uncontrol|out of control|not yet under|responding/i.test(s) ? '#d7261e' : /contain|being controlled/i.test(s) ? '#e8710a' : /control/i.test(s) ? '#b58a00' : /safe|complete|finish/i.test(s) ? '#7c8a96' : '#d7261e';
 const isOver = s => /safe|complete|finish/i.test(s || '');
 const clean = s => String(s || '').replace(/^[\s,]+|[\s,]+$/g, '');
 const nice = s => { s = clean(s); return (s === s.toUpperCase() || s === s.toLowerCase()) ? s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()) : s; };
@@ -275,7 +276,7 @@ async function loadFires(){
       const prev = byId.get(i.id);
       if(!prev || (i.when || 0) > (prev.when || 0)) byId.set(i.id, i);
     }
-    incidents = [...byId.values()];
+    saIncidents = [...byId.values()].map(i => Object.assign(i, {state: 'SA'})); combine();
     delete errors.fires;
   }catch(e){ errors.fires = 'Could not load CFS/MFS incidents (' + e.message + ').'; }
   drawFires(); drawWarnings(); lastUpdate = new Date(); status();
@@ -287,7 +288,7 @@ function legendRows(){
     ex({status: 'Going', cat: 'Fire'}, 'Going'), ex({status: 'Contained', cat: 'Fire'}, 'Contained'), ex({status: 'Controlled', cat: 'Fire'}, 'Controlled'), ex({status: 'Safe', cat: 'Fire'}, 'Safe / finished'), ex({status: 'Going', cat: 'Rescue', type: ''}, 'Other incident')].join('');
 }
 function incPopup(i){
-  const rows = [['Status', i.status], ['Warning', i.level ? i.level.name : ''], ['Location', i.location], ['District', i.district], ['Agency', i.mfs ? 'MFS' : /country fire/i.test(i.authority) ? 'CFS' : i.authority], ['Updated', i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : '']]
+  const rows = [['Status', i.status], ['Warning', i.level ? i.level.name : ''], ['Location', i.location], ['District', i.district], ['Agency', i.mfs ? 'MFS' : /country fire/i.test(i.authority) ? 'CFS' : i.authority], ['State', i.state !== 'SA' ? i.state : ''], ['Size', i.size && !/^0 ha$/.test(i.size) ? i.size : ''], ['Updated', i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : '']]
     .filter(r => r[1]);
   const link = i.web && /^https:\/\//.test(i.web) ? i.web : 'https://www.cfs.sa.gov.au/incidents';
   return `<h3>${esc(i.type)} · ${esc(i.place)}</h3><dl>${rows.map(r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl>${i.level && i.instr ? `<p style="margin:8px 0 0">${esc(i.instr)}</p>` : ''}<p style="margin:8px 0 0"><a href="${esc(link)}" target="_blank" rel="noopener">${i.level ? 'Full warning' : 'CFS incidents'} ↗</a></p>`;
@@ -341,7 +342,7 @@ async function loadWarnings(){
 }
 function drawWarnings(){
   // Prefer the CAP feed (has areas); fall back to warning levels on incidents.
-  warnings = capFailed ? incidents.filter(i => i.level && !isOver(i.status)).map(i => ({key:i.id, level:i.level, headline:`${i.level.name}: ${i.type} ${i.place}`, place:i.place, area:i.location, cta:i.cta, instr:i.instr, web:i.web, shapes:[{circle:[i.lat, i.lon], r:2500}]})) : capWarnings;
+  warnings = [...(capFailed ? saIncidents.filter(i => i.level && !isOver(i.status)).map(i => ({key:i.id, level:i.level, headline:`${i.level.name}: ${i.type} ${i.place}`, place:i.place, area:i.location, cta:i.cta, instr:i.instr, web:i.web, shapes:[{circle:[i.lat, i.lon], r:2500}]})) : capWarnings), ...(prefs.region ? regionWarnings : [])];
   warnings.sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level));
   warnLayer.clearLayers();
   for(const w of warnings){
@@ -354,6 +355,53 @@ function drawWarnings(){
   }
   $('nWarn').textContent = warnings.length; $('lWarn').textContent = warnings.length === 1 ? 'warning' : 'warnings';
   $('warnDot').style.background = warnings[0] ? warnings[0].level.col : '#8a929a';
+}
+
+/* ---------- VIC and NSW around Mildura (mirrored every 10 minutes by .github/workflows/region.yml) ---------- */
+let saIncidents = [], regionIncidents = [], regionWarnings = [], regionAt = 0;
+const MILDURA = {lat: -34.185, lon: 142.163};
+const combine = () => { incidents = [...saIncidents, ...(prefs.region ? regionIncidents : [])]; };
+// NSW RFS puts its details in one description string: "ALERT LEVEL: Advice <br />LOCATION: ... <br />STATUS: ..."
+const nswFields = d => Object.fromEntries(String(d || '').split(/<br\s*\/?>/i).map(x => x.split(':')).filter(x => x.length > 1).map(([k, ...v]) => [k.trim().toUpperCase(), v.join(':').trim()]));
+function firstPoint(g){
+  if(!g) return null;
+  if(g.type === 'Point') return g.coordinates;
+  if(g.type === 'GeometryCollection'){ const p = g.geometries.find(x => x.type === 'Point'); return firstPoint(p || g.geometries[0]); }
+  let c = g.coordinates; while(Array.isArray(c) && Array.isArray(c[0])) c = c[0]; return c;
+}
+const polys = g => !g ? [] : g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : g.type === 'GeometryCollection' ? g.geometries.flatMap(polys) : [];
+async function loadRegion(){
+  if(!prefs.region){ regionIncidents = []; regionWarnings = []; combine(); drawFires(); drawWarnings(); return; }
+  try{
+    const d = await getJSON(SRC.region + '?t=' + Math.floor(Date.now() / 120e3), true);
+    regionAt = d.at || 0;
+    const inc = [], warn = [];
+    for(const f of d.vic?.features || []){
+      const p = f.properties || {}, pt = firstPoint(f.geometry); if(!pt) continue;
+      if(p.feedType === 'incident'){
+        inc.push({id: 'VIC-' + p.id, state: 'VIC', lat: pt[1], lon: pt[0], place: nice(String(p.location || '').split(',').pop()) || 'Victoria', location: nice(p.location), type: nice(p.category2 || p.category1 || 'Incident'),
+          status: p.status || '', cat: p.category1 || '', level: null, district: '', authority: p.sourceOrg || 'VIC', mfs: false, when: p.updated ? new Date(p.updated) : null, cta: '', instr: '', web: 'https://emergency.vic.gov.au/respond/'});
+      } else if(p.feedType === 'warning' && levelOf(p.category1) && p.statewide !== 'Y'){
+        const shapes = polys(f.geometry).map(r => ({poly: r[0].map(([x, y]) => [y, x])}));
+        warn.push({key: 'VIC-' + p.id, level: levelOf(p.category1), headline: `${levelOf(p.category1).name}: ${nice(p.cap?.event || p.category2 || '')}`, place: p.location, area: p.location,
+          cta: p.action || '', instr: '', web: `https://emergency.vic.gov.au/respond/#!/warning/${encodeURIComponent(p.id)}/moreinfo`, shapes: shapes.length ? shapes : [{circle: [pt[1], pt[0]], r: 2500}]});
+      }
+    }
+    for(const f of d.nsw?.features || []){
+      const p = f.properties || {}, pt = firstPoint(f.geometry); if(!pt) continue;
+      const k = nswFields(p.description), lv = levelOf(k['ALERT LEVEL'] || p.category);
+      inc.push({id: 'NSW-' + (p.guid || p.title), state: 'NSW', lat: pt[1], lon: pt[0], place: nice(String(p.title || '').split(',').pop()) || 'NSW', location: nice(k.LOCATION || p.title), type: nice(k.TYPE || 'Incident'),
+        status: k.STATUS || '', cat: /yes/i.test(k.FIRE || '') ? 'Fire' : '', level: lv, district: nice(k['COUNCIL AREA'] || ''), authority: k['RESPONSIBLE AGENCY'] || 'NSW RFS', mfs: false,
+        when: k.UPDATED ? new Date(k.UPDATED) : null, cta: '', instr: '', web: p.link || 'https://www.rfs.nsw.gov.au/fire-information/fires-near-me', size: k.SIZE || ''});
+      if(lv) warn.push({key: 'NSW-' + p.guid, level: lv, headline: `${lv.name}: ${nice(k.TYPE || 'Incident')} ${nice(String(p.title || '').split(',').pop())}`, place: k.LOCATION, area: k.LOCATION, cta: '', instr: '', web: p.link, shapes: [{circle: [pt[1], pt[0]], r: 2500}]});
+    }
+    regionIncidents = inc; regionWarnings = warn;
+    const stale = Date.now() - regionAt > 45*60e3, bad = Object.keys(d.errors || {});
+    if(stale) errors.region = 'VIC/NSW data is ' + Math.round((Date.now() - regionAt) / 60e3) + ' minutes old.';
+    else if(bad.length) errors.region = 'Could not load ' + bad.map(b => b.toUpperCase()).join(' and ') + ' incidents just now.';
+    else delete errors.region;
+  }catch(e){ errors.region = 'Could not load VIC/NSW incidents (' + e.message + ').'; }
+  combine(); drawFires(); drawWarnings(); status();
 }
 
 /* ---------- watch zones (saved on this device) ---------- */
@@ -430,7 +478,7 @@ function sizeCanvas(){
 }
 // Wind: one coarse grid over all of SA (81 points, cached for an hour) plus a fine 5x5 grid when zoomed in.
 // Open-Meteo's free tier counts every grid point as a request, so fetches are kept rare.
-const SA_BOX = {w:128.5, e:141.5, n:-25.5, s:-38.5, nx:9, ny:9};
+const SA_BOX = {w:128.5, e:143.5, n:-25.5, s:-38.5, nx:10, ny:9};
 let local = null, backoffUntil = 0, lastLocalFetch = 0;
 function gridUrl(box){
   const lats = [], lons = [];
@@ -610,6 +658,7 @@ function renderSheet(kind){
       tog('fires', 'Fire incidents', 'CFS incidents, refreshed every 5 minutes') +
       tog('warnings', 'Warning areas', 'Advice, Watch and Act, Emergency Warning') +
       tog('mfs', 'Include MFS incidents', 'Metropolitan Fire Service (Adelaide)') +
+      tog('region', 'VIC & NSW near Mildura', 'VicEmergency and NSW RFS, within about 250 km of Mildura') +
       tog('wind', 'Wind', 'Open-Meteo forecast, 10 m above ground') +
       `<div class="row"><label>Wind style</label><div class="seg" role="group" aria-label="Wind style"><button data-ws="flow" aria-pressed="${prefs.windStyle === 'flow'}">Flow</button><button data-ws="arrows" aria-pressed="${prefs.windStyle === 'arrows'}">Arrows</button></div></div>` +
       `<div class="row"><label>Map</label><div class="seg" role="group" aria-label="Base map">${Object.entries(BASES).map(([k, b]) => `<button data-base="${k}" aria-pressed="${prefs.base === k}">${b.name}</button>`).join('')}</div></div>` +
@@ -624,7 +673,7 @@ function renderSheet(kind){
     const act = list.filter(i => !isOver(i.status)).length;
     $('sheetTitle').textContent = `Incidents (${act} active)`;
     body.innerHTML = errs + (feedTime && !isNaN(feedTime) ? `<p class="note" style="margin-top:0">Feed updated ${esc(fmtTime(feedTime, {day:'numeric', month:'short'}))}</p>` : '') +
-      (list.length ? list.map(i => `<button class="item" data-inc="${incidents.indexOf(i)}"><h3><span class="dot" style="background:${STATUS_COL(i.status)}"></span>${esc(i.type)} · ${esc(i.place)}${i.level ? ` <span class="tag" style="background:${i.level.col}">${esc(i.level.name)}</span>` : ''}</h3><p>${esc([zonesFor(i).length ? 'In ' + zonesFor(i).join(', ') : '', i.status, i.district, i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : ''].filter(Boolean).join(' · '))}</p></button>`).join('') : '<p class="note">No current incidents.</p>');
+      (list.length ? list.map(i => `<button class="item" data-inc="${incidents.indexOf(i)}"><h3><span class="dot" style="background:${STATUS_COL(i.status)}"></span>${esc(i.type)} · ${esc(i.place)}${i.level ? ` <span class="tag" style="background:${i.level.col}">${esc(i.level.name)}</span>` : ''}</h3><p>${esc([zonesFor(i).length ? 'In ' + zonesFor(i).join(', ') : '', i.state !== 'SA' ? i.state : '', i.status, i.district, i.when ? fmtTime(i.when, {day:'numeric', month:'short'}) : ''].filter(Boolean).join(' · '))}</p></button>`).join('') : '<p class="note">No current incidents.</p>');
   } else if(kind === 'zones'){
     zonesSheet(body, errs);
   } else {
@@ -669,6 +718,7 @@ $('sheetBody').addEventListener('submit', e => {
   prefs.proxy = $('proxy').value.trim(); savePrefs(); refreshAll();
 });
 function applyPrefs(id){
+  if(id === 'region') loadRegion();
   if(id === 'fires') prefs.fires ? fireLayer.addTo(map) : fireLayer.remove();
   if(id === 'mfs') drawFires();
   if(id === 'warnings') prefs.warnings ? warnLayer.addTo(map) : warnLayer.remove();
@@ -695,12 +745,14 @@ function status(){
   $('clock').textContent = (lastUpdate ? 'Updated ' + fmtTime(lastUpdate) : 'Loading…') + (bad ? ` · ${bad} source${bad > 1 ? 's' : ''} failed` : '');
   if($('sheet').classList.contains('on')) renderSheet();
 }
-function refreshAll(){ loadFires(); loadWarnings(); loadWind(true); if(prefs.radar) setRadar(true); }
+// A Mildura watch zone, added once; it can be removed like any other.
+if(!prefs.milduraZone){ if(!zones().some(z => /mildura/i.test(z.name))) zones().push({id: Date.now(), name: 'Mildura', lat: MILDURA.lat, lon: MILDURA.lon, r: 50}); prefs.milduraZone = true; savePrefs(); }
+function refreshAll(){ loadFires(); loadWarnings(); loadRegion(); loadWind(true); if(prefs.radar) setRadar(true); }
 if(!prefs.fires) fireLayer.remove();
 if(!prefs.warnings) warnLayer.remove();
 if(!prefs.wind) canvas.style.display = 'none';
 refreshAll();
-setInterval(() => { loadFires(); loadWarnings(); }, 5*60e3);
+setInterval(() => { loadFires(); loadWarnings(); loadRegion(); }, 5*60e3);
 setInterval(() => { loadWind(true); if(prefs.radar) setRadar(true); }, 30*60e3);
 document.addEventListener('visibilitychange', () => { if(!document.hidden && lastUpdate && Date.now() - lastUpdate > 4*60e3) refreshAll(); });
 }

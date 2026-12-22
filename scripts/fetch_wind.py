@@ -10,7 +10,7 @@ import time
 import urllib.parse
 import urllib.request
 
-BOX = {"w": 128.5, "e": 141.5, "n": -25.5, "s": -38.5, "nx": 11, "ny": 11}
+BOX = {"w": 128.5, "e": 143.5, "n": -25.5, "s": -38.5, "nx": 12, "ny": 11}  # SA plus the Mildura area
 HOURS = 36
 
 
