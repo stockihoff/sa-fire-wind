@@ -1,0 +1,20 @@
+{
+"small": {"code": "BBC", "sees": "Header 'Nearest' with 2 page arrows, small compass with a red dot lower left beside '12.5K km', 'SW · Hay', red 'Wind toward you'", "worst": "the Mildura card is only on the next page, not on the first", "fault": "none"},
+"medium": {"code": "FLZ", "sees": "Header '9 active fires', page arrows, refresh; rows Hay 12.5K km SW 'Wind toward you' and Mildura 28 km NW 'Wentworth' with a yellow Advice tag, each with a mini compass", "worst": "Mildura row reads as a fire name at a glance though it is a place", "fault": "none"},
+"large": {"code": "RDL", "sees": "Big compass and 'Nearest · Hay', '12.5K km SW', 'Wind toward you', refresh; '9 active fires' list of 4 rows: Hay, Mildura (Wentworth Advice 28 km NW), Wentworth Being controlled Advice, Parilla Contained", "worst": "Wentworth appears twice, once in the Mildura row and once as its own row", "fault": "none"},
+"extraLarge": {"code": "PFA", "sees": "Compass, '12.5K km SW', 'Wind toward you', '31 km/h, gusts 52', 6-hour strip Now to 12am with 6 arrows and 31,33,35,34,30,27, list of 6 rows ending with Morgan Contained", "worst": "strip arrows are small next to the numbers", "fault": "none"},
+"circular": {"code": "CBA", "sees": "Fire icon above '12.5Kkm' on the round dark tile", "worst": "number and unit run together with no space", "fault": "none"},
+"rectangular": {"code": "DAE", "sees": "Three lines: 'Nearest fire', '12.5K km SW · Hay', 'Wind toward you'", "worst": "the second line nearly fills the width", "fault": "none"},
+"inline": {"code": "VYP", "sees": "One line 'Fire 12.5K km SW' on the inline strip", "worst": "huge distance only because of the far test place", "fault": "none"},
+"small-later": {"code": "YTB", "sees": "Same as the first small after 6 page taps: compass, '12.5K km', 'SW · Hay', 'Wind toward you'", "worst": "paging wrapped back to the first card so it looks unchanged", "fault": "none"},
+"medium-later": {"code": "NKB", "sees": "Later page: Wentworth 12.7K km SW Being controlled with Advice tag, Parilla 12.8K km SW Contained, mini compasses with a yellow and a red dot", "worst": "the yellow dot in Wentworth's mini compass is small", "fault": "none"},
+"large-later": {"code": "UTA", "sees": "Same as first large: hero 12.5K km SW, 4 rows Hay, Mildura, Wentworth, Parilla", "worst": "list did not move since the paging wrapped round", "fault": "none"},
+"extraLarge-later": {"code": "VWU", "sees": "Same as first extraLarge: wind line, 6-hour strip, 6 rows from Hay to Morgan", "worst": "rows identical to the first picture after taps", "fault": "none"},
+"circular-later": {"code": "EWG", "sees": "Fire icon above '12.5Kkm' on the dark round tile, unchanged", "worst": "number and unit still run together", "fault": "none"},
+"rectangular-later": {"code": "NSQ", "sees": "'Nearest fire', '12.5K km SW · Hay', 'Wind toward you', unchanged", "worst": "the second line nearly fills the width", "fault": "none"},
+"inline-later": {"code": "AQF", "sees": "One line 'Fire 12.5K km SW', unchanged after the taps", "worst": "a status line that does not react to taps", "fault": "none"},
+"small-dark": {"code": "QMP", "sees": "Dark red ground, pale 'Nearest', compass with pink fire dot and white centre dot, '12.5K km', 'SW · Hay', pink 'Wind toward you'", "worst": "the compass ring is faint on the dark ground", "fault": "none"},
+"large-dark": {"code": "YRV", "sees": "Dark red ground, big compass with pink dot and arrow, '12.5K km SW', list of 4 rows with yellow Advice tags on Mildura and Wentworth", "worst": "row compass rings are faint in dark mode", "fault": "none"},
+"extraWide": {"code": "PFF", "sees": "Left: compass, '12.5K km SW', wind line, 6-hour strip, counts 0, 0, 2; right: '9 active fires' with 5 rows incl. Mildura and Wentworth Advice", "worst": "a band of empty room between the strip and the counts", "fault": "none"},
+"extraWide-later": {"code": "JGY", "sees": "Same as extraWide after taps: compass, strip, counts 0 0 2, list of 5 rows from Hay to Morgan", "worst": "empty band between strip and counts at the left", "fault": "none"}
+}
